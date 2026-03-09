@@ -4,7 +4,8 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun --watch src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test-clip": "bun run src/test-clip.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.5.0",

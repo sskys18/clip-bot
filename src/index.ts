@@ -37,6 +37,8 @@ bot.start((ctx) => ctx.reply(
   'Obsidian Clip Bot\n\nSend a URL or text to save it as an Obsidian note.'
 ));
 
+let processing = false;
+
 bot.on('text', async (ctx) => {
   const text = ctx.message.text;
   if (text.startsWith('/')) return;
@@ -44,11 +46,21 @@ bot.on('text', async (ctx) => {
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
   const url = urlMatch?.[0];
 
+  // Ignore short messages without URLs (e.g. "Stop" button presses)
+  if (!url && text.length < 50) return;
+
+  if (processing) {
+    await ctx.reply('Already clipping, please wait.');
+    return;
+  }
+  processing = true;
   try {
+    console.log(`[clip] received: ${url || text.substring(0, 50)}`);
     const statusMsg = await ctx.reply('Clipping...');
 
     // 1. Detect source type
     const sourceType = detect(url || text);
+    console.log(`[clip] source type: ${sourceType}`);
 
     // 2. Extract content
     let extracted = '';
@@ -71,8 +83,12 @@ bot.on('text', async (ctx) => {
         break;
     }
 
+    console.log(`[clip] extracted ${extracted.length} chars`);
+
     // 3. Generate markdown via Claude
+    console.log('[clip] calling claude...');
     const note = await clip(url || 'plain text', extracted, sourceType);
+    console.log(`[clip] got note: ${note.filename}`);
 
     // 4. Commit to GitHub
     const filepath = await commitToGitHub(note.filename, note.content);
@@ -94,12 +110,14 @@ bot.on('text', async (ctx) => {
   } catch (err) {
     console.error('Clip failed:', err);
     await ctx.reply(`Failed: ${(err as Error).message}`);
+  } finally {
+    processing = false;
   }
 });
 
 bot.catch((err) => console.error('Bot error:', err));
 
-bot.launch();
+bot.launch({ dropPendingUpdates: true });
 console.log('Clip bot is running');
 
 process.once('SIGINT', () => bot.stop('SIGINT'));

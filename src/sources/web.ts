@@ -24,7 +24,11 @@ export async function extractWeb(url: string): Promise<string> {
   const reader = new Readability(dom.window.document);
   const article = reader.parse();
 
-  if (!article) throw new Error('Readability parsing failed');
+  if (!article || article.textContent.trim().length < 100) {
+    // Readability got nothing useful — send raw text for JS-rendered SPAs
+    const text = dom.window.document.body?.textContent || html;
+    return text.substring(0, 10000);
+  }
 
   let content = '';
   if (article.title) content += `# ${article.title}\n\n`;
