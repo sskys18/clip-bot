@@ -71,13 +71,13 @@ bot.on('text', async (ctx) => {
       case 'youtube':
         extracted = await extractYouTube(url!);
         break;
-      case 'web':
       case 'substack':
+      case 'blog':
       case 'article':
       case 'pdf':
         extracted = await extractWeb(url!);
         break;
-      case 'plaintext':
+      case 'note':
       default:
         extracted = text;
         break;
