@@ -7,6 +7,7 @@ import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
 import { commitToGitHub } from './git.ts';
+import { research } from './researcher.ts';
 
 // --- Startup validation ---
 function validateStartup() {
@@ -34,27 +35,31 @@ bot.use((ctx, next) => {
 });
 
 bot.start((ctx) => ctx.reply(
-  'Obsidian Clip Bot\n\nSend a URL or text to save it as an Obsidian note.'
+  'Obsidian Clip Bot\n\n/clip <URL or text> — Save as Obsidian note\n/company <company name> — Company research report'
 ));
 
+// --- State ---
 let processing = false;
+const companyState = new Map<number, { company: string; step: 'awaiting_job' }>();
 
-bot.on('text', async (ctx) => {
-  const text = ctx.message.text;
-  if (text.startsWith('/')) return;
-
-  const urlMatch = text.match(/https?:\/\/[^\s]+/);
-  const url = urlMatch?.[0];
-
-  // Ignore short messages without URLs (e.g. "Stop" button presses)
-  if (!url && text.length < 50) return;
+// --- /clip command ---
+bot.command('clip', async (ctx) => {
+  const text = ctx.message.text.replace(/^\/clip\s*/, '').trim();
+  if (!text) {
+    await ctx.reply('Usage: /clip <URL or text>');
+    return;
+  }
 
   if (processing) {
-    await ctx.reply('Already clipping, please wait.');
+    await ctx.reply('Already processing, please wait.');
     return;
   }
   processing = true;
+
   try {
+    const urlMatch = text.match(/https?:\/\/[^\s]+/);
+    const url = urlMatch?.[0];
+
     console.log(`[clip] received: ${url || text.substring(0, 50)}`);
     const statusMsg = await ctx.reply('Clipping...');
 
@@ -113,6 +118,87 @@ bot.on('text', async (ctx) => {
   } finally {
     processing = false;
   }
+});
+
+// --- /company command ---
+bot.command('company', async (ctx) => {
+  const company = ctx.message.text.replace(/^\/company\s*/, '').trim();
+  if (!company) {
+    await ctx.reply('Usage: /company <company name>');
+    return;
+  }
+
+  if (processing) {
+    await ctx.reply('Already processing, please wait.');
+    return;
+  }
+
+  companyState.set(ctx.from.id, { company, step: 'awaiting_job' });
+  await ctx.reply(`Research on "${company}" — please enter the job title you're applying for.`);
+});
+
+// --- Text handler (for /company multi-step + backward compat) ---
+bot.on('text', async (ctx) => {
+  const text = ctx.message.text;
+  if (text.startsWith('/')) return;
+
+  const userId = ctx.from.id;
+  const state = companyState.get(userId);
+
+  // Multi-step: /company awaiting job title
+  if (state?.step === 'awaiting_job') {
+    companyState.delete(userId);
+    const job = text.trim();
+
+    if (!job) {
+      await ctx.reply('Please enter a job title.');
+      return;
+    }
+
+    if (processing) {
+      await ctx.reply('Already processing, please wait.');
+      return;
+    }
+    processing = true;
+
+    const statusMsg = await ctx.reply(`"${state.company}" × "${job}" — starting research...`);
+
+    try {
+      const report = await research(state.company, job, async (msg) => {
+        try {
+          await ctx.telegram.editMessageText(
+            ctx.chat.id,
+            statusMsg.message_id,
+            undefined,
+            `"${state.company}" × "${job}" — ${msg}`
+          );
+        } catch { /* ignore edit errors */ }
+      });
+
+      // Send .md file
+      const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+      await ctx.replyWithDocument({
+        source: Buffer.from(report.content, 'utf-8'),
+        filename: `${filename}.md`,
+      });
+
+      await ctx.telegram.editMessageText(
+        ctx.chat.id,
+        statusMsg.message_id,
+        undefined,
+        `"${state.company}" research complete!`
+      );
+    } catch (err) {
+      console.error('Research failed:', err);
+      await ctx.reply(`Failed: ${(err as Error).message}`);
+    } finally {
+      processing = false;
+    }
+
+    return;
+  }
+
+  // No active state and not a command — ignore
 });
 
 bot.catch((err) => console.error('Bot error:', err));
