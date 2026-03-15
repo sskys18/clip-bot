@@ -62,6 +62,41 @@ async function callClaude(prompt: string, schema: string): Promise<any> {
   throw new Error(`Unexpected claude output: ${stdout.substring(0, 500)}`);
 }
 
+// --- Phase 0: Parse company input ---
+
+const PARSE_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    company: { type: 'string' },
+    job: { type: 'string' },
+    has_job: { type: 'boolean' },
+  },
+  required: ['company', 'job', 'has_job'],
+});
+
+export interface ParsedInput {
+  company: string;
+  job: string;
+  has_job: boolean;
+}
+
+export async function parseCompanyInput(input: string): Promise<ParsedInput> {
+  const prompt = `Parse this Korean/English text into company name and job position.
+If the text contains BOTH a company name AND a job/position/role, extract both and set has_job=true.
+If the text is ONLY a company name (no job info), set has_job=false and job="".
+
+Examples:
+- "한화시스템 ICT 부문 신입사원 채용" → company="한화시스템", job="ICT 부문 신입사원", has_job=true
+- "삼성전자 반도체 공정 엔지니어" → company="삼성전자", job="반도체 공정 엔지니어", has_job=true
+- "한화시스템" → company="한화시스템", job="", has_job=false
+- "Netflix backend engineer" → company="Netflix", job="backend engineer", has_job=true
+- "카카오" → company="카카오", job="", has_job=false
+
+Input: "${input}"`;
+
+  return await callClaude(prompt, PARSE_SCHEMA);
+}
+
 // --- Phase 1: Generate search queries ---
 
 const QUERY_SCHEMA = JSON.stringify({

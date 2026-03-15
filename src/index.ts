@@ -7,7 +7,7 @@ import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
 import { commitToGitHub } from './git.ts';
-import { research } from './researcher.ts';
+import { research, parseCompanyInput } from './researcher.ts';
 
 // --- Startup validation ---
 function validateStartup() {
@@ -154,9 +154,9 @@ bot.command('clip', async (ctx) => {
 
 // --- /company command ---
 bot.command('company', async (ctx) => {
-  const company = ctx.message.text.replace(/^\/company\s*/, '').trim();
-  if (!company) {
-    await ctx.reply('Usage: /company <company name>');
+  const input = ctx.message.text.replace(/^\/company\s*/, '').trim();
+  if (!input) {
+    await ctx.reply('Usage: /company <company name or company + position>');
     return;
   }
 
@@ -165,9 +165,64 @@ bot.command('company', async (ctx) => {
     return;
   }
 
-  userState.set(ctx.from.id, { step: 'awaiting_job', company });
-  await ctx.reply(`Research on "${company}" — please enter the job title you're applying for.`);
+  await ctx.reply('Parsing input...');
+  try {
+    const parsed = await parseCompanyInput(input);
+    console.log(`[research] parsed: company="${parsed.company}" job="${parsed.job}" has_job=${parsed.has_job}`);
+
+    if (parsed.has_job && parsed.job) {
+      await runResearch(ctx, parsed.company, parsed.job);
+    } else {
+      userState.set(ctx.from.id, { step: 'awaiting_job', company: parsed.company });
+      await ctx.reply(`"${parsed.company}" — what position are you applying for?`);
+    }
+  } catch (err) {
+    console.error('Parse failed:', err);
+    await ctx.reply(`Failed to parse input: ${(err as Error).message}`);
+  }
 });
+
+// --- Research helper ---
+async function runResearch(ctx: any, company: string, job: string) {
+  if (processing) {
+    await ctx.reply('Already processing, please wait.');
+    return;
+  }
+  processing = true;
+
+  const statusMsg = await ctx.reply(`"${company}" × "${job}" — starting research...`);
+
+  try {
+    const report = await research(company, job, async (msg) => {
+      try {
+        await ctx.telegram.editMessageText(
+          ctx.chat.id,
+          statusMsg.message_id,
+          undefined,
+          `"${company}" × "${job}" — ${msg}`
+        );
+      } catch { /* ignore edit errors */ }
+    });
+
+    const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+    await ctx.replyWithDocument({
+      source: Buffer.from(report.content, 'utf-8'),
+      filename: `${filename}.md`,
+    });
+
+    await ctx.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `"${company}" research complete!`
+    );
+  } catch (err) {
+    console.error('Research failed:', err);
+    await ctx.reply(`Failed: ${(err as Error).message}`);
+  } finally {
+    processing = false;
+  }
+}
 
 // --- Text handler (state machine for multi-step flows) ---
 bot.on('text', async (ctx) => {
@@ -251,16 +306,34 @@ bot.on('text', async (ctx) => {
 
   // --- Company: awaiting company name (from keyboard button) ---
   if (state.step === 'awaiting_company_name') {
-    const company = text.trim();
-    if (!company) {
+    const input = text.trim();
+    if (!input) {
       await ctx.reply('Please enter a company name.');
       return;
     }
-    userState.set(userId, { step: 'awaiting_job', company });
-    await ctx.reply(
-      `Research on "${company}" — enter the job title.`,
-      Markup.inlineKeyboard([[Markup.button.callback('Cancel', 'cancel')]]),
-    );
+
+    userState.delete(userId);
+    await ctx.reply('Parsing input...');
+
+    try {
+      const parsed = await parseCompanyInput(input);
+      console.log(`[research] parsed: company="${parsed.company}" job="${parsed.job}" has_job=${parsed.has_job}`);
+
+      if (parsed.has_job && parsed.job) {
+        // Has both company + job → run directly
+        await runResearch(ctx, parsed.company, parsed.job);
+      } else {
+        // Only company → ask for job
+        userState.set(userId, { step: 'awaiting_job', company: parsed.company });
+        await ctx.reply(
+          `"${parsed.company}" — what position are you applying for?`,
+          Markup.inlineKeyboard([[Markup.button.callback('Cancel', 'cancel')]]),
+        );
+      }
+    } catch (err) {
+      console.error('Parse failed:', err);
+      await ctx.reply(`Failed to parse input: ${(err as Error).message}`);
+    }
     return;
   }
 
@@ -274,44 +347,7 @@ bot.on('text', async (ctx) => {
       return;
     }
 
-    if (processing) {
-      await ctx.reply('Already processing, please wait.');
-      return;
-    }
-    processing = true;
-
-    const statusMsg = await ctx.reply(`"${state.company}" × "${job}" — starting research...`);
-
-    try {
-      const report = await research(state.company, job, async (msg) => {
-        try {
-          await ctx.telegram.editMessageText(
-            ctx.chat.id,
-            statusMsg.message_id,
-            undefined,
-            `"${state.company}" × "${job}" — ${msg}`
-          );
-        } catch { /* ignore edit errors */ }
-      });
-
-      const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-      await ctx.replyWithDocument({
-        source: Buffer.from(report.content, 'utf-8'),
-        filename: `${filename}.md`,
-      });
-
-      await ctx.telegram.editMessageText(
-        ctx.chat.id,
-        statusMsg.message_id,
-        undefined,
-        `"${state.company}" research complete!`
-      );
-    } catch (err) {
-      console.error('Research failed:', err);
-      await ctx.reply(`Failed: ${(err as Error).message}`);
-    } finally {
-      processing = false;
-    }
+    await runResearch(ctx, state.company, job);
     return;
   }
 });
