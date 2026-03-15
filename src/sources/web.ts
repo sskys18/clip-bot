@@ -20,7 +20,7 @@ function extractWithPython(url: string): PyResult | null {
   try {
     const raw = execFileSync(PYTHON, [EXTRACT_SCRIPT, url], {
       encoding: 'utf-8',
-      timeout: 30_000,
+      timeout: 60_000,
       maxBuffer: 10 * 1024 * 1024,
     });
     const result: PyResult = JSON.parse(raw);

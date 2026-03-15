@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone article extractor using Trafilatura (+ optional Scrapling for stealth).
+"""Standalone article extractor using Scrapling (primary) + Trafilatura (fallback/extraction).
 
-Usage: python3 scripts/extract.py <url> [--stealth]
+Usage: python3 scripts/extract.py <url>
 Output: JSON to stdout { "title", "author", "text" }
 Error:  JSON to stderr { "error" }, exit code 1
 """
@@ -16,7 +16,6 @@ def main():
         sys.exit(1)
 
     url = sys.argv[1]
-    stealth = "--stealth" in sys.argv
 
     try:
         import trafilatura
@@ -26,16 +25,15 @@ def main():
 
     html = None
 
-    # If stealth mode, try Scrapling first
-    if stealth:
-        try:
-            from scrapling import StealthFetcher
-            response = StealthFetcher().get(url)
-            html = response.html_content
-        except Exception:
-            pass  # fall through to trafilatura fetch
+    # Tier 1: Scrapling StealthyFetcher (handles anti-bot)
+    try:
+        from scrapling import StealthyFetcher
+        response = StealthyFetcher.fetch(url)
+        html = response.html_content
+    except Exception:
+        pass  # fall through to trafilatura fetch
 
-    # Default: use trafilatura's built-in fetcher
+    # Tier 2: trafilatura's built-in fetcher
     if not html:
         html = trafilatura.fetch_url(url)
 
