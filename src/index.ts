@@ -26,11 +26,13 @@ validateStartup();
 
 // --- Bot setup ---
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN!);
-const ALLOWED = Number(process.env.ALLOWED_USER_ID);
+const ALLOWED = new Set(
+  process.env.ALLOWED_USER_ID!.split(',').map(id => Number(id.trim()))
+);
 
 // Auth middleware
 bot.use((ctx, next) => {
-  if (ctx.from?.id !== ALLOWED) return;
+  if (!ctx.from || !ALLOWED.has(ctx.from.id)) return;
   return next();
 });
 
@@ -205,16 +207,22 @@ async function runResearch(ctx: any, company: string, job: string) {
     });
 
     const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+
+    // Commit to GitHub vault
+    const filepath = await commitToGitHub(filename, report.content);
+    console.log(`[research] committed to ${filepath}`);
+
+    const safeName = filepath.split('/').pop()!;
     await ctx.replyWithDocument({
       source: Buffer.from(report.content, 'utf-8'),
-      filename: `${filename}.md`,
+      filename: safeName,
     });
 
     await ctx.telegram.editMessageText(
       ctx.chat.id,
       statusMsg.message_id,
       undefined,
-      `"${company}" research complete!`
+      `"${company}" research complete!\n${filepath}`
     );
   } catch (err) {
     console.error('Research failed:', err);
