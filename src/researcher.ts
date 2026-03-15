@@ -118,6 +118,7 @@ const QUERY_SCHEMA = JSON.stringify({
 });
 
 async function generateQueries(company: string, job: string): Promise<SearchPlan> {
+  const year = new Date().getFullYear();
   const prompt = `You are a company research assistant. Generate targeted Korean/English web search queries to research "${company}" for someone applying to a "${job}" position.
 
 Generate queries for these 6 categories:
@@ -128,8 +129,20 @@ Generate queries for these 6 categories:
 5. 채용 정보 (Recruitment) — hiring trends, interview process, what they look for
 6. 직무 관련 (Job-specific) — how "${job}" fits in the company, relevant tech/skills
 
-For each category, generate 2-3 search queries. Mix Korean and English queries as appropriate.
-Prefer queries that will find substantial, informative pages (company blog, news articles, career pages, Glassdoor/Blind reviews).`;
+For each category, generate 3-4 search queries. Mix Korean and English queries as appropriate.
+
+IMPORTANT rules for generating effective queries:
+- Include the year "${year}" or "${year - 1}" in time-sensitive queries (news, strategy, recruitment) to get the latest information
+- Use site-specific queries to target high-value sources:
+  • site:jobplanet.co.kr "${company}" — employee reviews, salary, culture
+  • site:blind.teamblind.com "${company}" — anonymous employee discussions
+  • "${company}" 채용 site:saramin.co.kr OR site:jobkorea.co.kr — job postings
+  • "${company}" IR site:dart.fss.or.kr — financial filings
+  • "${company}" 비전 미션 site:${company.replace(/\s+/g, '').toLowerCase()}.com OR site:${company.replace(/\s+/g, '').toLowerCase()}.co.kr — official site
+- For news queries, try both "${company} ${year} 뉴스" and English equivalents
+- For culture queries, include "잡플래닛", "블라인드", "근무환경", "복리후생" keywords
+- For recruitment, include "면접 후기", "합격 후기", "채용 공고 ${year}" keywords
+- Generate queries that will find DIFFERENT pages — avoid overlapping queries`;
 
   return await callClaude(prompt, QUERY_SCHEMA);
 }
@@ -149,6 +162,33 @@ export interface ProgressCallback {
   (message: string): Promise<void>;
 }
 
+/** Scrape URLs in parallel with concurrency limit */
+async function scrapeParallel(
+  urls: string[],
+  concurrency: number,
+  maxContentLen: number,
+): Promise<Array<{ url: string; content: string }>> {
+  const results: Array<{ url: string; content: string }> = [];
+  const queue = [...urls];
+
+  async function worker() {
+    while (queue.length > 0) {
+      const url = queue.shift()!;
+      try {
+        const content = await extractWeb(url);
+        if (content && content.trim().length >= 100) {
+          results.push({ url, content: content.substring(0, maxContentLen) });
+        }
+      } catch (err) {
+        console.warn(`[research] scrape failed for ${url}:`, err);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
 export async function research(
   company: string,
   job: string,
@@ -159,40 +199,42 @@ export async function research(
   const plan = await generateQueries(company, job);
   console.log(`[research] generated ${plan.queries.length} categories`);
 
-  // Phase 2: Search for URLs
+  // Phase 2: Search for URLs (all categories, 5 results per query)
   await onProgress?.(`Searching ${plan.queries.length} categories...`);
   const allUrls = new Set<string>();
 
-  for (const category of plan.queries) {
-    for (const query of category.queries) {
+  // Run searches with concurrency limit to avoid rate-limiting
+  const allQueries = plan.queries.flatMap(c => c.queries);
+  const searchQueue = [...allQueries];
+
+  async function searchWorker() {
+    const found: string[] = [];
+    while (searchQueue.length > 0) {
+      const query = searchQueue.shift()!;
       try {
-        const urls = await searchWeb(query, 3);
-        urls.forEach(u => allUrls.add(u));
+        const urls = await searchWeb(query, 5);
+        found.push(...urls);
       } catch (err) {
         console.warn(`[research] search failed for "${query}":`, err);
       }
     }
-    // Cap total URLs
-    if (allUrls.size >= 20) break;
+    return found;
   }
 
-  const urls = [...allUrls].slice(0, 20);
+  // 3 concurrent search workers
+  const searchResults = await Promise.all(
+    Array.from({ length: 3 }, () => searchWorker())
+  );
+  for (const urls of searchResults) {
+    urls.forEach(u => allUrls.add(u));
+  }
+
+  const urls = [...allUrls].slice(0, 35);
   console.log(`[research] discovered ${urls.length} unique URLs`);
 
-  // Phase 3: Scrape content
+  // Phase 3: Scrape content in parallel (5 concurrent)
   await onProgress?.(`Scraping ${urls.length} pages...`);
-  const scraped: Array<{ url: string; content: string }> = [];
-
-  for (const url of urls) {
-    try {
-      const content = await extractWeb(url);
-      if (content && content.trim().length >= 100) {
-        scraped.push({ url, content: content.substring(0, 8000) });
-      }
-    } catch (err) {
-      console.warn(`[research] scrape failed for ${url}:`, err);
-    }
-  }
+  const scraped = await scrapeParallel(urls, 5, 12_000);
 
   console.log(`[research] scraped ${scraped.length} pages`);
 
@@ -266,8 +308,11 @@ tags:
 
 ## 작성 지침
 - 한국어로 작성
-- 수집된 자료에 없는 내용은 추측하지 말고 "정보 미확인"으로 표기
+- 수집된 자료에서 직접적으로 언급되지 않더라도, 문맥에서 합리적으로 유추할 수 있는 정보는 "추정" 또는 "유추"로 표기하되 포함할 것
+- 정말로 어떤 단서도 없는 경우에만 "정보 미확인"으로 표기하되, 해당 정보를 찾을 수 있는 구체적인 URL이나 방법도 함께 안내
 - 각 섹션에서 출처 URL을 인라인으로 언급
+- 여러 소스에서 동일한 내용이 언급되면 신뢰도가 높은 것으로 판단하고 확정적으로 서술
+- 최신 정보(최근 1년 이내)를 우선적으로 반영하고, 오래된 정보는 날짜를 명시
 - filename은 "${company}_기업분석" 형태 (Underscore_Separated, .md 제외)
 
 ## 수집된 자료
