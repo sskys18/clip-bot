@@ -41,24 +41,55 @@ bot.start((ctx) => ctx.reply(
 ));
 
 // --- State ---
-let processing = false;
-
+const activeTasks = new Set<string>();
 const awaitingJob = new Map<number, string>(); // userId → company name
+
+// --- Heartbeat helper ---
+function startHeartbeat(
+  ctx: any,
+  chatId: number,
+  messageId: number,
+  label: string,
+) {
+  const start = Date.now();
+  let currentLabel = label;
+
+  const interval = setInterval(async () => {
+    const elapsed = Math.round((Date.now() - start) / 1000);
+    try {
+      await ctx.telegram.editMessageText(
+        chatId,
+        messageId,
+        undefined,
+        `${currentLabel} (${elapsed}s)`,
+      );
+    } catch { /* Telegram errors if text unchanged */ }
+  }, 10_000);
+
+  return {
+    stop: () => clearInterval(interval),
+    updateLabel: (newLabel: string) => { currentLabel = newLabel; },
+  };
+}
 
 // --- Clip helper ---
 async function runClip(ctx: any, text: string) {
-  if (processing) {
-    await ctx.reply('Already processing, please wait.');
-    return;
-  }
-  processing = true;
-
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
   const url = urlMatch?.[0];
+  const taskKey = url || text.substring(0, 80);
+
+  if (activeTasks.has(taskKey)) {
+    await ctx.reply('Already clipping this URL, please wait.');
+    return;
+  }
+  activeTasks.add(taskKey);
+
+  let heartbeat: ReturnType<typeof startHeartbeat> | undefined;
 
   try {
     console.log(`[clip] received: ${url || text.substring(0, 50)}`);
     const statusMsg = await ctx.reply('Clipping...');
+    heartbeat = startHeartbeat(ctx, ctx.chat.id, statusMsg.message_id, 'Clipping...');
 
     // 1. Detect source type
     const sourceType = detect(url || text);
@@ -103,6 +134,7 @@ async function runClip(ctx: any, text: string) {
     });
 
     // 6. Confirm
+    heartbeat.stop();
     await ctx.telegram.editMessageText(
       ctx.chat.id,
       statusMsg.message_id,
@@ -113,7 +145,8 @@ async function runClip(ctx: any, text: string) {
     console.error('Clip failed:', err);
     await ctx.reply(`Failed: ${(err as Error).message}`);
   } finally {
-    processing = false;
+    heartbeat?.stop();
+    activeTasks.delete(taskKey);
   }
 }
 
@@ -121,12 +154,13 @@ async function runClip(ctx: any, text: string) {
 bot.command('company', async (ctx) => {
   const input = ctx.message.text.replace(/^\/company\s*/, '').trim();
   if (!input) {
-    await ctx.reply('Usage: /company <company name or company + position>');
-    return;
-  }
-
-  if (processing) {
-    await ctx.reply('Already processing, please wait.');
+    const running = [...activeTasks]
+      .filter(k => k.startsWith('research-'))
+      .map(k => `• ${k.replace('research-', '')}`);
+    const status = running.length
+      ? `Running research:\n${running.join('\n')}\n\n`
+      : '';
+    await ctx.reply(`${status}Usage: /company <company name or company + position>`);
     return;
   }
 
@@ -149,22 +183,30 @@ bot.command('company', async (ctx) => {
 
 // --- Research helper ---
 async function runResearch(ctx: any, company: string, job: string) {
-  if (processing) {
-    await ctx.reply('Already processing, please wait.');
+  const taskKey = `research-${company.toLowerCase()}`;
+
+  if (activeTasks.has(taskKey)) {
+    await ctx.reply(`Already researching "${company}", please wait.`);
     return;
   }
-  processing = true;
+  activeTasks.add(taskKey);
 
   const statusMsg = await ctx.reply(`"${company}" × "${job}" — starting research...`);
+  const heartbeat = startHeartbeat(
+    ctx, ctx.chat.id, statusMsg.message_id,
+    `"${company}" × "${job}" — Researching...`,
+  );
 
   try {
     const report = await research(company, job, async (msg) => {
+      const label = `"${company}" × "${job}" — ${msg}`;
+      heartbeat.updateLabel(label);
       try {
         await ctx.telegram.editMessageText(
           ctx.chat.id,
           statusMsg.message_id,
           undefined,
-          `"${company}" × "${job}" — ${msg}`
+          label,
         );
       } catch { /* ignore edit errors */ }
     });
@@ -181,6 +223,7 @@ async function runResearch(ctx: any, company: string, job: string) {
       filename: safeName,
     });
 
+    heartbeat.stop();
     await ctx.telegram.editMessageText(
       ctx.chat.id,
       statusMsg.message_id,
@@ -191,7 +234,8 @@ async function runResearch(ctx: any, company: string, job: string) {
     console.error('Research failed:', err);
     await ctx.reply(`Failed: ${(err as Error).message}`);
   } finally {
-    processing = false;
+    heartbeat.stop();
+    activeTasks.delete(taskKey);
   }
 }
 
