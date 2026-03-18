@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { execFileSync } from 'node:child_process';
-import { Telegraf } from 'telegraf';
+import { Markup, Telegraf } from 'telegraf';
 import { detect } from './sources/detector.ts';
 import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
@@ -38,6 +38,7 @@ bot.use((ctx, next) => {
 
 bot.start((ctx) => ctx.reply(
   'Obsidian Clip Bot\n\nSend a URL to auto-clip.\n/company — Company research report',
+  Markup.keyboard([['/company']]).resize(),
 ));
 
 // --- State ---
