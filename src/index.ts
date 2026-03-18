@@ -265,6 +265,15 @@ bot.on('text', async (ctx) => {
   }
 });
 
+// Forwarded media with captions (photos, videos, documents, etc.)
+bot.on('message', async (ctx) => {
+  const caption = 'caption' in ctx.message ? (ctx.message as any).caption : undefined;
+  if (!caption) return;
+  if (/https?:\/\/[^\s]+/.test(caption)) {
+    await runClip(ctx, caption);
+  }
+});
+
 bot.catch((err) => console.error('Bot error:', err));
 
 bot.launch({ dropPendingUpdates: true });
