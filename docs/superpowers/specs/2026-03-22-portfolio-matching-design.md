@@ -34,24 +34,26 @@ Phase 2 — Requirements Gathering
 └── Store requirements, proceed to Phase 3
 
 Phase 3 — Portfolio Matching & Generation
-├── Fetch all files from Project/Resume/ via GitHub API (recursive)
+├── Fetch files from Project/Resume/ via GitHub API (recursive)
+│   - Max 20 files, max 200KB total content
+│   - If folder missing/empty → warn user, proceed with research-only context
 ├── Use research content (from Phase 0 or Phase 1)
-├── Single agentic Claude call with:
+├── Single Claude call (no web tools, --max-turns 10) with:
 │   - All portfolio files as context
 │   - Company research report
 │   - User's requirements text
 │   - Job title
 │   - Humanizer-ko guidelines embedded in prompt
 ├── Claude produces per-deliverable files
-├── Commit each file to Resource/inbox/
+├── Commit each file to Resource/inbox/ (continue on individual failures, report errors)
 └── Send each as Telegram attachment with summary
 
 Phase 4 — Redo Individual Files
-├── Bot: "Any file you want me to redo?"
-├── User can reply with filename or number (e.g., "지원동기 다시" or "1")
-├── Bot regenerates just that one file with same context
-├── Re-commit and re-send
-└── Or user sends nothing / new command → flow ends
+├── Bot sends numbered list: "Generated files:\n1. 한화시스템_지원동기\n2. ..."
+│   "Reply with a number to redo, or /cancel to finish."
+├── User replies with number → regenerate that file with same context
+├── Re-commit and re-send, show list again
+└── Exit: user sends /cancel, /company, any URL, or any other command
 ```
 
 ## Architecture
@@ -93,11 +95,17 @@ const awaitingRequirements = new Map<number, ApplicationState>();
 const awaitingRedo = new Map<number, ApplicationState>();
 ```
 
-Text handler priority order:
-1. `awaitingRedo` — redo a specific file
+**Text handler priority order:**
+1. `awaitingRedo` — check if input is a number (redo) or clear state if not
 2. `awaitingRequirements` — application requirements input
 3. `awaitingJob` — job title for company research (existing)
 4. URL auto-clip (existing)
+
+**State cleanup rules:**
+- `/company` command always clears all awaiting states for that user before starting
+- `/cancel` command clears all awaiting states
+- URL messages: if user sends a URL while in `awaitingRequirements`, treat as requirements text (user likely pasted a job posting URL — not auto-clip)
+- Bot restart (pm2): in-memory state is lost. User's next message is treated normally. Acceptable tradeoff for v1 — no persistent state needed.
 
 ### Output Schema
 
@@ -132,13 +140,17 @@ All files committed to `Resource/inbox/` via existing `commitToGitHub`.
 
 ```typescript
 // List files in a vault directory (recursive)
+// Encodes each path segment individually (not the whole path) to preserve slashes
 export async function listFolder(path: string): Promise<string[]>
 
 // Fetch a single file's content from the vault
-export async function fetchFile(path: string): Promise<string>
+// Returns null if file does not exist (404)
+export async function fetchFile(path: string): Promise<string | null>
 ```
 
 Uses GitHub Contents API GET. Same auth pattern as existing `commitToGitHub`.
+
+**Important:** Path encoding must encode each segment individually (`path.split('/').map(encodeURIComponent).join('/')`) rather than `encodeURIComponent(fullPath)`, because the GitHub Contents API expects slashes in the URL path. The existing `commitToGitHub` hardcodes `Resource/inbox/` so this hasn't been an issue, but `Project/Resume/자기소개서/` has Korean subdirectory names that need proper segment encoding.
 
 ### `src/researcher.ts` — New function
 
@@ -154,8 +166,8 @@ export async function generateApplication(
 ```
 
 - Single Claude CLI call via `Bun.spawn`
-- `--allowedTools WebSearch,WebFetch` (Claude may want to look up specific details)
-- `--max-turns 50`
+- No `--allowedTools` (generation phase synthesizes provided context, does not need web search)
+- `--max-turns 10` (generation, not multi-step research)
 - Prompt includes:
   - Portfolio files concatenated with filenames as headers
   - Company research report
@@ -166,22 +178,37 @@ export async function generateApplication(
 
 ### `src/index.ts` — Flow changes
 
-1. **Phase 0 check:** Before running research, call `fetchFile(`Resource/inbox/${company}_기업분석.md`)`. If 200, use cached content.
+1. **Phase 0 check:** Before running research, call `fetchFile('Resource/inbox/${company}_기업분석.md')`. If found, check frontmatter `date:` — if older than 30 days, ask user "Research is from {date}. Re-run or use existing?" Otherwise use cached content.
 2. **Phase 2 transition:** After Phase 1 (or Phase 0 cache hit), store `ApplicationState` in `awaitingRequirements` and prompt user.
-3. **Phase 3 trigger:** When text handler detects `awaitingRequirements` entry, fetch `Project/Resume/` contents, call `generateApplication`, commit each file, send attachments.
-4. **Phase 4 redo:** After Phase 3, store state in `awaitingRedo`. If user replies with file reference, regenerate that file only. Otherwise, next command or URL clears the state.
+3. **Phase 3 trigger:** When text handler detects `awaitingRequirements` entry, fetch `Project/Resume/` contents (with limits: max 20 files, 200KB total), call `generateApplication`, commit each file (continue on individual failures), send attachments.
+4. **Phase 4 redo:** After Phase 3, store state in `awaitingRedo` and send numbered file list. If user replies with a number, regenerate that file only. Exit on `/cancel`, `/company`, or any other command.
+5. **`/cancel` command:** Clears all awaiting states for the user.
 
-Heartbeat pattern reused for Phase 3 progress updates.
+Heartbeat pattern reused for Phase 3 progress updates (elapsed time only — no intermediate progress from single Claude call).
 
 ## Humanizer-ko Integration
 
 The humanizer-ko guidelines are embedded directly in the `generateApplication` prompt. This is a single-pass approach — Claude generates already-humanized Korean text rather than requiring a separate post-processing step.
+
+Source: `~/.claude/skills/humanizer/skills/humanizer-ko/SKILL.md` — the full 24-pattern guide is read at build time and included in the prompt as a reference section.
 
 Key guidelines included in the prompt:
 - Avoid 24 AI writing patterns (과도한 중요성 부여, 홍보성 언어, ~적 남발, ~고 있다 진행형 남발, AI 특유 어휘, 모호한 출처, 과도한 한자어, 채움 표현, etc.)
 - Write with personality: use opinions, vary rhythm, use first person, be specific about emotions
 - Self-review step: after drafting, check "does this sound AI-written?" and fix remaining patterns
 - Match the user's writing style from their previously submitted 자기소개서 files
+
+## Edge Cases
+
+| Scenario | Behavior |
+|----------|----------|
+| `Project/Resume/` folder missing or empty | Warn user: "No portfolio files found in Project/Resume/. Generating with research only." Proceed with degraded output. |
+| Portfolio exceeds limits (>20 files or >200KB) | Fetch first 20 files by name order, warn user which files were skipped |
+| Individual file commit fails in Phase 3 | Log error, continue committing remaining files, report failed files to user |
+| Research file exists but >30 days old | Ask user: "Research from {date}. Re-run or use existing?" |
+| User sends URL while in `awaitingRequirements` | Treat as requirements text (might be a job posting URL) |
+| Bot restart during active flow | In-memory state lost. User's next message treated normally. Acceptable for v1. |
+| Multiple `한화시스템_기업분석` files (collision suffix) | Phase 0 checks canonical name only. If not found, runs fresh research. |
 
 ## Multi-User Setup
 
