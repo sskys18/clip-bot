@@ -15,8 +15,10 @@ User: /company 한화시스템 ICT 신입
 
 Phase 0 — Check Existing Research
 ├── GitHub API: check if 한화시스템_기업분석.md exists in Resource/inbox/
-├── If exists → fetch content, skip to Phase 2
-│   Bot: "Found existing research for 한화시스템. What are the application requirements?"
+├── If exists → fetch content, check frontmatter date:
+│   ├── If <30 days old → skip to Phase 2
+│   │   Bot: "Found existing research for 한화시스템 (2026-03-10). What are the application requirements?"
+│   └── If ≥30 days old → discard, proceed to Phase 1 (auto re-run, no prompt)
 └── If not found → proceed to Phase 1
 
 Phase 1 — Research (existing, unchanged)
@@ -168,6 +170,7 @@ export async function generateApplication(
 - Single Claude CLI call via `Bun.spawn`
 - No `--allowedTools` (generation phase synthesizes provided context, does not need web search)
 - `--max-turns 10` (generation, not multi-step research)
+- **Note:** The existing `callClaude` in `researcher.ts` hardcodes `--max-turns 50`. Either add a `maxTurns` parameter to `callClaude`, or create a separate invocation function for generation. The existing research flow must keep `--max-turns 50`.
 - Prompt includes:
   - Portfolio files concatenated with filenames as headers
   - Company research report
@@ -178,7 +181,7 @@ export async function generateApplication(
 
 ### `src/index.ts` — Flow changes
 
-1. **Phase 0 check:** Before running research, call `fetchFile('Resource/inbox/${company}_기업분석.md')`. If found, check frontmatter `date:` — if older than 30 days, ask user "Research is from {date}. Re-run or use existing?" Otherwise use cached content.
+1. **Phase 0 check:** Before running research, call `fetchFile('Resource/inbox/${company}_기업분석.md')`. If found, check frontmatter `date:` — if <30 days old, use cached content. If ≥30 days old, discard and re-run research (no user prompt, avoids extra awaiting state).
 2. **Phase 2 transition:** After Phase 1 (or Phase 0 cache hit), store `ApplicationState` in `awaitingRequirements` and prompt user.
 3. **Phase 3 trigger:** When text handler detects `awaitingRequirements` entry, fetch `Project/Resume/` contents (with limits: max 20 files, 200KB total), call `generateApplication`, commit each file (continue on individual failures), send attachments.
 4. **Phase 4 redo:** After Phase 3, store state in `awaitingRedo` and send numbered file list. If user replies with a number, regenerate that file only. Exit on `/cancel`, `/company`, or any other command.
@@ -198,6 +201,67 @@ Key guidelines included in the prompt:
 - Self-review step: after drafting, check "does this sound AI-written?" and fix remaining patterns
 - Match the user's writing style from their previously submitted 자기소개서 files
 
+## Token & Cost Tracking
+
+Each Claude CLI call returns usage data in its JSON output. The bot extracts and reports this to the user after each phase.
+
+### Data extraction
+
+Claude CLI `--output-format json` includes a `usage` field in the response:
+```typescript
+interface ClaudeUsage {
+  input_tokens: number;
+  output_tokens: number;
+  // cost can be calculated from token counts + model pricing
+}
+```
+
+Parse this from the `callClaude` response alongside the structured output.
+
+### Cost calculation
+
+Use current Claude API pricing (stored as constants, easy to update):
+- Input: $X per 1M tokens
+- Output: $Y per 1M tokens
+- Calculate per-phase cost in USD
+
+### User-facing reporting
+
+After each phase, append token/cost info to the Telegram message:
+
+**Phase 1 (Research):**
+```
+"한화시스템 research complete!
+Resource/inbox/한화시스템_기업분석.md
+📊 Tokens: 45,230 in / 8,120 out | Cost: ~$0.52"
+```
+
+**Phase 3 (Generation):**
+```
+"Generated 3 files for 한화시스템:
+1. 한화시스템_지원동기.md
+2. 한화시스템_강점.md
+3. 한화시스템_협업경험.md
+📊 Tokens: 32,100 in / 12,450 out | Cost: ~$0.38
+📊 Total session: 77,330 in / 20,570 out | Cost: ~$0.90"
+```
+
+**Phase 4 (Redo):** Show per-redo cost + cumulative session total.
+
+### Session accumulator
+
+`ApplicationState` gains a `usage` field that accumulates across phases:
+```typescript
+interface ApplicationState {
+  // ... existing fields ...
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalCost: number;  // USD
+  };
+}
+```
+
 ## Edge Cases
 
 | Scenario | Behavior |
@@ -205,7 +269,7 @@ Key guidelines included in the prompt:
 | `Project/Resume/` folder missing or empty | Warn user: "No portfolio files found in Project/Resume/. Generating with research only." Proceed with degraded output. |
 | Portfolio exceeds limits (>20 files or >200KB) | Fetch first 20 files by name order, warn user which files were skipped |
 | Individual file commit fails in Phase 3 | Log error, continue committing remaining files, report failed files to user |
-| Research file exists but >30 days old | Ask user: "Research from {date}. Re-run or use existing?" |
+| Research file exists but ≥30 days old | Auto re-run research (no user prompt). Avoids extra awaiting state. |
 | User sends URL while in `awaitingRequirements` | Treat as requirements text (might be a job posting URL) |
 | Bot restart during active flow | In-memory state lost. User's next message treated normally. Acceptable for v1. |
 | Multiple `한화시스템_기업분석` files (collision suffix) | Phase 0 checks canonical name only. If not found, runs fresh research. |
@@ -229,6 +293,8 @@ Add to README:
 | Phase 2: Requirements gathering | Yes |
 | Phase 3: Portfolio matching & generation with humanizer-ko | Yes |
 | Phase 4: Redo individual files | Yes |
+| Token & cost tracking per phase + session total | Yes |
+| `/cancel` command | Yes |
 | Multi-user setup docs | Yes |
 
 ## Files Changed
@@ -236,8 +302,8 @@ Add to README:
 | File | Change |
 |------|--------|
 | `src/git.ts` | Add `listFolder()`, `fetchFile()` |
-| `src/researcher.ts` | Add `generateApplication()` with humanizer-ko prompt |
-| `src/index.ts` | Phase 0 check, `awaitingRequirements` state, Phase 2-4 flow, text handler priority |
+| `src/researcher.ts` | Add `maxTurns` param to `callClaude`, add `generateApplication()` with humanizer-ko prompt, extract token/cost from Claude CLI output |
+| `src/index.ts` | Phase 0 check, `awaitingRequirements` state, Phase 2-4 flow, `/cancel` command handler, text handler priority, token/cost reporting |
 | `README.md` | Multi-user setup section |
 
 ## Testing
