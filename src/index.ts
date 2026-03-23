@@ -6,8 +6,9 @@ import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
-import { commitToGitHub } from './git.ts';
-import { research, parseCompanyInput } from './researcher.ts';
+import { commitToGitHub, fetchFile, listFolder } from './git.ts';
+import { research, parseCompanyInput, generateApplication, redoSingleFile } from './researcher.ts';
+import type { ApplicationFile, ClaudeUsage } from './researcher.ts';
 
 // --- Startup validation ---
 function validateStartup() {
@@ -37,13 +38,54 @@ bot.use((ctx, next) => {
 });
 
 bot.start((ctx) => ctx.reply(
-  'Obsidian Clip Bot\n\nSend a URL to auto-clip.\n/company — Company research report',
-  Markup.keyboard([['/company']]).resize(),
+  'Obsidian Clip Bot\n\nSend a URL to auto-clip.\n/company — Company research + application prep\n/cancel — Cancel current flow',
+  Markup.keyboard([['/company', '/cancel']]).resize(),
 ));
 
 // --- State ---
 const activeTasks = new Set<string>();
 const awaitingJob = new Map<number, string>(); // userId → company name
+
+interface UsageAccumulator {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+interface ApplicationState {
+  company: string;
+  job: string;
+  researchContent: string;
+  requirements?: string;
+  portfolioFiles?: Array<{ path: string; content: string }>;
+  generatedFiles?: ApplicationFile[];
+  usage: UsageAccumulator;
+}
+
+const awaitingRequirements = new Map<number, ApplicationState>();
+const awaitingRedo = new Map<number, ApplicationState>();
+
+function sanitizeFilename(name: string): string {
+  return name.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+}
+
+function parseFrontmatterDate(content: string): string | null {
+  const match = content.match(/^---\s*\n[\s\S]*?^date:\s*(\d{4}-\d{2}-\d{2})/m);
+  return match?.[1] ?? null;
+}
+
+function isStale(dateStr: string, maxDays: number = 30): boolean {
+  const date = new Date(dateStr);
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  return diffMs > maxDays * 24 * 60 * 60 * 1000;
+}
+
+function formatUsage(usage: UsageAccumulator): string {
+  const inK = Math.round(usage.inputTokens / 1000);
+  const outK = Math.round(usage.outputTokens / 1000);
+  return `Tokens: ${inK}k in / ${outK}k out | ~$${usage.costUsd.toFixed(2)}`;
+}
 
 // --- Heartbeat helper ---
 function startHeartbeat(
@@ -151,15 +193,31 @@ async function runClip(ctx: any, text: string) {
   }
 }
 
+// --- /cancel command ---
+bot.command('cancel', async (ctx) => {
+  const userId = ctx.from.id;
+  awaitingRequirements.delete(userId);
+  awaitingRedo.delete(userId);
+  awaitingJob.delete(userId);
+  await ctx.reply('Cancelled.');
+});
+
 // --- /company command ---
 bot.command('company', async (ctx) => {
+  const userId = ctx.from.id;
+
+  // Clear any existing awaiting states
+  awaitingRequirements.delete(userId);
+  awaitingRedo.delete(userId);
+  awaitingJob.delete(userId);
+
   const input = ctx.message.text.replace(/^\/company\s*/, '').trim();
   if (!input) {
     const running = [...activeTasks]
-      .filter(k => k.startsWith('research-'))
-      .map(k => `• ${k.replace('research-', '')}`);
+      .filter(k => k.startsWith('research-') || k.startsWith('generate-'))
+      .map(k => `• ${k}`);
     const status = running.length
-      ? `Running research:\n${running.join('\n')}\n\n`
+      ? `Running tasks:\n${running.join('\n')}\n\n`
       : '';
     await ctx.reply(`${status}Usage: /company <company name or company + position>`);
     return;
@@ -168,12 +226,12 @@ bot.command('company', async (ctx) => {
   await ctx.reply('Parsing input...');
   try {
     const parsed = await parseCompanyInput(input);
-    console.log(`[research] parsed: company="${parsed.company}" job="${parsed.job}" has_job=${parsed.has_job}`);
+    console.log(`[company] parsed: company="${parsed.company}" job="${parsed.job}" has_job=${parsed.has_job}`);
 
     if (parsed.has_job && parsed.job) {
-      await runResearch(ctx, parsed.company, parsed.job);
+      await startCompanyFlow(ctx, parsed.company, parsed.job);
     } else {
-      awaitingJob.set(ctx.from.id, parsed.company);
+      awaitingJob.set(userId, parsed.company);
       await ctx.reply(`"${parsed.company}" — what position are you applying for?`);
     }
   } catch (err) {
@@ -181,6 +239,36 @@ bot.command('company', async (ctx) => {
     await ctx.reply(`Failed to parse input: ${(err as Error).message}`);
   }
 });
+
+// --- Company flow (Phase 0: cache check) ---
+async function startCompanyFlow(ctx: any, company: string, job: string) {
+  const sanitized = sanitizeFilename(company);
+  const researchPath = `Resource/inbox/${sanitized}_기업분석.md`;
+
+  // Phase 0: check for existing research
+  try {
+    const existing = await fetchFile(researchPath);
+    if (existing) {
+      const dateStr = parseFrontmatterDate(existing);
+      if (dateStr && !isStale(dateStr)) {
+        console.log(`[company] using cached research for ${company} (${dateStr})`);
+        awaitingRequirements.set(ctx.from.id, {
+          company, job,
+          researchContent: existing,
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        });
+        await ctx.reply(`Found existing research for "${company}" (${dateStr}).\n\nWhat are the application requirements?`);
+        return;
+      }
+      console.log(`[company] research for ${company} is stale (${dateStr}), re-running`);
+    }
+  } catch (err) {
+    console.error('Phase 0 check failed, proceeding to research:', err);
+  }
+
+  // Phase 1: run research
+  await runResearch(ctx, company, job);
+}
 
 // --- Research helper ---
 async function runResearch(ctx: any, company: string, job: string) {
@@ -237,6 +325,18 @@ async function runResearch(ctx: any, company: string, job: string) {
       undefined,
       completionMsg,
     );
+
+    // Phase 2 transition: store state and prompt for requirements
+    awaitingRequirements.set(ctx.from.id, {
+      company, job,
+      researchContent: report.content,
+      usage: {
+        inputTokens: researchUsage?.input_tokens ?? 0,
+        outputTokens: researchUsage?.output_tokens ?? 0,
+        costUsd: researchUsage?.cost_usd ?? 0,
+      },
+    });
+    await ctx.reply('What are the application requirements?\n\n(예: 자기소개서 3문항, 포트폴리오, 면접 준비 등)');
   } catch (err) {
     console.error('Research failed:', err);
     await ctx.reply(`Failed: ${(err as Error).message}`);
@@ -262,7 +362,7 @@ bot.on('text', async (ctx) => {
       await ctx.reply('Please enter a job title.');
       return;
     }
-    await runResearch(ctx, company, job);
+    await startCompanyFlow(ctx, company, job);
     return;
   }
 
