@@ -44,6 +44,26 @@ export async function listFolder(path: string): Promise<string[]> {
   return files;
 }
 
+export async function commitFile(path: string, content: string, message: string): Promise<void> {
+  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+  const res = await fetch(apiUrl, {
+    method: 'PUT',
+    headers: {
+      Authorization: `token ${GITHUB_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      message,
+      content: Buffer.from(content, 'utf-8').toString('base64'),
+      branch: 'main',
+    }),
+  });
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({}));
+    throw new Error(`GitHub API error: ${res.status} — ${err.message || 'unknown'}`);
+  }
+}
+
 export async function commitToGitHub(filename: string, content: string): Promise<string> {
   let safeName = filename
     .replace(/[?/\\:*"<>|]/g, '')

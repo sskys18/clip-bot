@@ -6,7 +6,7 @@ import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
-import { commitToGitHub, fetchFile, listFolder } from './git.ts';
+import { commitToGitHub, commitFile, fetchFile, listFolder } from './git.ts';
 import { research, parseCompanyInput, generateApplication, redoSingleFile } from './researcher.ts';
 import type { ApplicationFile, ClaudeUsage } from './researcher.ts';
 
@@ -357,7 +357,18 @@ async function fetchPortfolio(): Promise<{ files: Array<{ path: string; content:
   const filePaths = await listFolder(PORTFOLIO_PATH);
 
   if (filePaths.length === 0) {
-    warnings.push('No portfolio files found in Project/Resume/. Generating with research only.');
+    // Auto-scaffold portfolio folder with templates
+    console.log('[portfolio] Project/Resume/ not found, creating templates...');
+    try {
+      await commitFile('Project/Resume/experience.md', `# 경력 및 경험\n\n<!-- 여기에 경력, 인턴십, 프로젝트 경험을 작성하세요 -->\n`, 'scaffold: create Project/Resume/experience.md');
+      await commitFile('Project/Resume/skills.md', `# 기술 스택 및 역량\n\n<!-- 여기에 기술 스택, 자격증, 역량을 작성하세요 -->\n`, 'scaffold: create Project/Resume/skills.md');
+      await commitFile('Project/Resume/projects.md', `# 프로젝트\n\n<!-- 여기에 프로젝트 설명, 기술 스택, 성과를 작성하세요 -->\n`, 'scaffold: create Project/Resume/projects.md');
+      await commitFile('Project/Resume/stories.md', `# 자기소개서 소재\n\n<!-- 여기에 팀워크, 도전, 동기부여 등의 이야기 소재를 작성하세요 -->\n`, 'scaffold: create Project/Resume/stories.md');
+      warnings.push('Created Project/Resume/ templates in your vault. Fill them in for better results!\nFiles: experience.md, skills.md, projects.md, stories.md');
+    } catch (err) {
+      console.error('[portfolio] Failed to scaffold:', err);
+    }
+    warnings.push('No portfolio content yet. Generating with research only.');
     return { files: [], warnings };
   }
 
