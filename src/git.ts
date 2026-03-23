@@ -1,15 +1,34 @@
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN!;
-const GITHUB_REPO = process.env.GITHUB_REPO!;
+// --- Per-user GitHub config ---
+
+export interface GitConfig {
+  token: string;
+  repo: string;
+}
+
+const userConfigs: Record<string, GitConfig> = JSON.parse(process.env.USER_CONFIG || '{}');
+
+const defaultConfig: GitConfig = {
+  token: process.env.GITHUB_TOKEN!,
+  repo: process.env.GITHUB_REPO!,
+};
+
+export function getGitConfig(userId: number): GitConfig {
+  return userConfigs[String(userId)] || defaultConfig;
+}
+
+// --- Helpers ---
 
 function encodePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
 }
 
-export async function fetchFile(path: string): Promise<string | null> {
-  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+// --- Read operations ---
+
+export async function fetchFile(path: string, config: GitConfig = defaultConfig): Promise<string | null> {
+  const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
     headers: {
-      Authorization: `token ${GITHUB_TOKEN}`,
+      Authorization: `token ${config.token}`,
       Accept: 'application/vnd.github.raw',
     },
   });
@@ -21,10 +40,10 @@ export async function fetchFile(path: string): Promise<string | null> {
   return await res.text();
 }
 
-export async function listFolder(path: string): Promise<string[]> {
-  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+export async function listFolder(path: string, config: GitConfig = defaultConfig): Promise<string[]> {
+  const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
-    headers: { Authorization: `token ${GITHUB_TOKEN}` },
+    headers: { Authorization: `token ${config.token}` },
   });
   if (res.status === 404) return [];
   if (!res.ok) {
@@ -37,19 +56,21 @@ export async function listFolder(path: string): Promise<string[]> {
     if (item.type === 'file') {
       files.push(item.path);
     } else if (item.type === 'dir') {
-      const nested = await listFolder(item.path);
+      const nested = await listFolder(item.path, config);
       files.push(...nested);
     }
   }
   return files;
 }
 
-export async function commitFile(path: string, content: string, message: string): Promise<void> {
-  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+// --- Write operations ---
+
+export async function commitFile(path: string, content: string, message: string, config: GitConfig = defaultConfig): Promise<void> {
+  const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
     method: 'PUT',
     headers: {
-      Authorization: `token ${GITHUB_TOKEN}`,
+      Authorization: `token ${config.token}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -64,7 +85,7 @@ export async function commitFile(path: string, content: string, message: string)
   }
 }
 
-export async function commitToGitHub(filename: string, content: string): Promise<string> {
+export async function commitToGitHub(filename: string, content: string, config: GitConfig = defaultConfig): Promise<string> {
   let safeName = filename
     .replace(/[?/\\:*"<>|]/g, '')
     .replace(/\s+/g, '_')
@@ -78,11 +99,11 @@ export async function commitToGitHub(filename: string, content: string): Promise
   // Try until we find a name that doesn't collide
   while (true) {
     const filePath = `Resource/inbox/${finalName}`;
-    const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(filePath)}`;
+    const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(filePath)}`;
 
     // Check if file exists
     const check = await fetch(apiUrl, {
-      headers: { Authorization: `token ${GITHUB_TOKEN}` },
+      headers: { Authorization: `token ${config.token}` },
     });
 
     if (check.status === 404) {
@@ -90,7 +111,7 @@ export async function commitToGitHub(filename: string, content: string): Promise
       const res = await fetch(apiUrl, {
         method: 'PUT',
         headers: {
-          Authorization: `token ${GITHUB_TOKEN}`,
+          Authorization: `token ${config.token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({

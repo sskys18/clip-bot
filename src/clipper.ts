@@ -1,16 +1,21 @@
+import type { GitConfig } from './git.ts';
+
 const FORMAT_SPEC_PATH = '.claude/skills/clip/references/note-format.md';
 
-let cachedFormatSpec: string | null = null;
+const cachedFormatSpecs = new Map<string, string>();
 
-async function getFormatSpec(): Promise<string> {
-  if (cachedFormatSpec) return cachedFormatSpec;
+async function getFormatSpec(config: GitConfig): Promise<string> {
+  const cacheKey = `${config.repo}`;
+  const cached = cachedFormatSpecs.get(cacheKey);
+  if (cached) return cached;
   const res = await fetch(
-    `https://api.github.com/repos/${process.env.GITHUB_REPO}/contents/${FORMAT_SPEC_PATH}`,
-    { headers: { Authorization: `token ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw' } }
+    `https://api.github.com/repos/${config.repo}/contents/${FORMAT_SPEC_PATH}`,
+    { headers: { Authorization: `token ${config.token}`, Accept: 'application/vnd.github.raw' } }
   );
   if (!res.ok) throw new Error(`Failed to fetch format spec: ${res.status}`);
-  cachedFormatSpec = await res.text();
-  return cachedFormatSpec;
+  const text = await res.text();
+  cachedFormatSpecs.set(cacheKey, text);
+  return text;
 }
 
 const SCHEMA = JSON.stringify({
@@ -27,10 +32,10 @@ export interface ClipNote {
   content: string;
 }
 
-export async function clip(source: string, extracted: string, sourceType: string): Promise<ClipNote> {
+export async function clip(source: string, extracted: string, sourceType: string, gitConfig: GitConfig): Promise<ClipNote> {
   const today = new Date().toISOString().split('T')[0];
 
-  const formatSpec = await getFormatSpec();
+  const formatSpec = await getFormatSpec(gitConfig);
 
   const botInstruction = `## Output
 Respond with ONLY a valid JSON object. No markdown fences, no preamble.

@@ -5,6 +5,7 @@ import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
+import { getGitConfig } from './git.ts';
 
 const extractOnly = process.argv.includes('--extract-only');
 const url = process.argv.filter(a => !a.startsWith('--')).at(-1);
@@ -39,6 +40,7 @@ if (extractOnly) {
 }
 
 // Clip via Claude
-const note = await clip(url, extracted, sourceType);
+const gitConfig = getGitConfig(0);
+const note = await clip(url, extracted, sourceType, gitConfig);
 console.log(`Filename: ${note.filename}`);
 console.log(note.content.substring(0, 1000));

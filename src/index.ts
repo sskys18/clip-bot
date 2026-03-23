@@ -6,7 +6,8 @@ import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
 import { clip } from './clipper.ts';
-import { commitToGitHub, commitFile, fetchFile, listFolder } from './git.ts';
+import { commitToGitHub, commitFile, fetchFile, listFolder, getGitConfig } from './git.ts';
+import type { GitConfig } from './git.ts';
 import { research, parseCompanyInput, generateApplication, redoSingleFile } from './researcher.ts';
 import type { ApplicationFile, ClaudeUsage } from './researcher.ts';
 
@@ -60,6 +61,7 @@ interface ApplicationState {
   portfolioFiles?: Array<{ path: string; content: string }>;
   generatedFiles?: ApplicationFile[];
   usage: UsageAccumulator;
+  gitConfig: GitConfig;
 }
 
 const awaitingRequirements = new Map<number, ApplicationState>();
@@ -117,6 +119,7 @@ function startHeartbeat(
 
 // --- Clip helper ---
 async function runClip(ctx: any, text: string) {
+  const gitConfig = getGitConfig(ctx.from.id);
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
   const url = urlMatch?.[0];
   const taskKey = url || text.substring(0, 80);
@@ -163,11 +166,11 @@ async function runClip(ctx: any, text: string) {
 
     // 3. Generate markdown via Claude
     console.log('[clip] calling claude...');
-    const note = await clip(url || 'plain text', extracted, sourceType);
+    const note = await clip(url || 'plain text', extracted, sourceType, gitConfig);
     console.log(`[clip] got note: ${note.filename}`);
 
     // 4. Commit to GitHub
-    const filepath = await commitToGitHub(note.filename, note.content);
+    const filepath = await commitToGitHub(note.filename, note.content, gitConfig);
 
     // 5. Send .md file as document
     const safeName = filepath.split('/').pop()!;
@@ -242,12 +245,13 @@ bot.command('company', async (ctx) => {
 
 // --- Company flow (Phase 0: cache check) ---
 async function startCompanyFlow(ctx: any, company: string, job: string) {
+  const gitConfig = getGitConfig(ctx.from.id);
   const sanitized = sanitizeFilename(company);
   const researchPath = `Resource/inbox/${sanitized}_기업분석.md`;
 
   // Phase 0: check for existing research
   try {
-    const existing = await fetchFile(researchPath);
+    const existing = await fetchFile(researchPath, gitConfig);
     if (existing) {
       const dateStr = parseFrontmatterDate(existing);
       if (dateStr && !isStale(dateStr)) {
@@ -256,6 +260,7 @@ async function startCompanyFlow(ctx: any, company: string, job: string) {
           company, job,
           researchContent: existing,
           usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          gitConfig,
         });
         await ctx.reply(`Found existing research for "${company}" (${dateStr}).\n\nWhat are the application requirements?`);
         return;
@@ -272,6 +277,7 @@ async function startCompanyFlow(ctx: any, company: string, job: string) {
 
 // --- Research helper ---
 async function runResearch(ctx: any, company: string, job: string) {
+  const gitConfig = getGitConfig(ctx.from.id);
   const taskKey = `research-${company.toLowerCase()}`;
 
   if (activeTasks.has(taskKey)) {
@@ -303,7 +309,7 @@ async function runResearch(ctx: any, company: string, job: string) {
     const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
 
     // Commit to GitHub vault
-    const filepath = await commitToGitHub(filename, report.content);
+    const filepath = await commitToGitHub(filename, report.content, gitConfig);
     console.log(`[research] committed to ${filepath}`);
 
     const safeName = filepath.split('/').pop()!;
@@ -335,6 +341,7 @@ async function runResearch(ctx: any, company: string, job: string) {
         outputTokens: researchUsage?.output_tokens ?? 0,
         costUsd: researchUsage?.cost_usd ?? 0,
       },
+      gitConfig,
     });
     await ctx.reply('What are the application requirements?\n\n(예: 자기소개서 3문항, 포트폴리오, 면접 준비 등)');
   } catch (err) {
@@ -352,18 +359,18 @@ const MAX_PORTFOLIO_FILES = 20;
 const MAX_PORTFOLIO_BYTES = 200 * 1024;
 const MAX_FILE_BYTES = 50 * 1024;
 
-async function fetchPortfolio(): Promise<{ files: Array<{ path: string; content: string }>; warnings: string[] }> {
+async function fetchPortfolio(gitConfig: GitConfig): Promise<{ files: Array<{ path: string; content: string }>; warnings: string[] }> {
   const warnings: string[] = [];
-  const filePaths = await listFolder(PORTFOLIO_PATH);
+  const filePaths = await listFolder(PORTFOLIO_PATH, gitConfig);
 
   if (filePaths.length === 0) {
     // Auto-scaffold portfolio folder with templates
     console.log('[portfolio] Project/Resume/ not found, creating templates...');
     try {
-      await commitFile('Project/Resume/experience.md', `# 경력 및 경험\n\n<!-- 여기에 경력, 인턴십, 프로젝트 경험을 작성하세요 -->\n`, 'scaffold: create Project/Resume/experience.md');
-      await commitFile('Project/Resume/skills.md', `# 기술 스택 및 역량\n\n<!-- 여기에 기술 스택, 자격증, 역량을 작성하세요 -->\n`, 'scaffold: create Project/Resume/skills.md');
-      await commitFile('Project/Resume/projects.md', `# 프로젝트\n\n<!-- 여기에 프로젝트 설명, 기술 스택, 성과를 작성하세요 -->\n`, 'scaffold: create Project/Resume/projects.md');
-      await commitFile('Project/Resume/stories.md', `# 자기소개서 소재\n\n<!-- 여기에 팀워크, 도전, 동기부여 등의 이야기 소재를 작성하세요 -->\n`, 'scaffold: create Project/Resume/stories.md');
+      await commitFile('Project/Resume/experience.md', `# 경력 및 경험\n\n<!-- 여기에 경력, 인턴십, 프로젝트 경험을 작성하세요 -->\n`, 'scaffold: create Project/Resume/experience.md', gitConfig);
+      await commitFile('Project/Resume/skills.md', `# 기술 스택 및 역량\n\n<!-- 여기에 기술 스택, 자격증, 역량을 작성하세요 -->\n`, 'scaffold: create Project/Resume/skills.md', gitConfig);
+      await commitFile('Project/Resume/projects.md', `# 프로젝트\n\n<!-- 여기에 프로젝트 설명, 기술 스택, 성과를 작성하세요 -->\n`, 'scaffold: create Project/Resume/projects.md', gitConfig);
+      await commitFile('Project/Resume/stories.md', `# 자기소개서 소재\n\n<!-- 여기에 팀워크, 도전, 동기부여 등의 이야기 소재를 작성하세요 -->\n`, 'scaffold: create Project/Resume/stories.md', gitConfig);
       warnings.push('Created Project/Resume/ templates in your vault. Fill them in for better results!\nFiles: experience.md, skills.md, projects.md, stories.md');
     } catch (err) {
       console.error('[portfolio] Failed to scaffold:', err);
@@ -382,7 +389,7 @@ async function fetchPortfolio(): Promise<{ files: Array<{ path: string; content:
 
   for (const fp of toFetch) {
     try {
-      const content = await fetchFile(fp);
+      const content = await fetchFile(fp, gitConfig);
       if (!content) continue;
       const bytes = new TextEncoder().encode(content).length;
       if (bytes > MAX_FILE_BYTES) {
@@ -421,7 +428,7 @@ async function runGeneration(ctx: any, state: ApplicationState) {
 
   try {
     // Fetch portfolio
-    const { files: portfolioFiles, warnings } = await fetchPortfolio();
+    const { files: portfolioFiles, warnings } = await fetchPortfolio(state.gitConfig);
     if (warnings.length > 0) {
       await ctx.reply(warnings.join('\n'));
     }
@@ -450,7 +457,7 @@ async function runGeneration(ctx: any, state: ApplicationState) {
     for (const file of output.files) {
       try {
         const filename = file.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-        const filepath = await commitToGitHub(filename, file.content);
+        const filepath = await commitToGitHub(filename, file.content, state.gitConfig);
         committed.push(filepath);
 
         const safeName = filepath.split('/').pop()!;
@@ -535,7 +542,7 @@ bot.on('text', async (ctx) => {
 
         // Commit and send
         const filename = newFile.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-        const filepath = await commitToGitHub(filename, newFile.content);
+        const filepath = await commitToGitHub(filename, newFile.content, redoState.gitConfig);
         const safeName = filepath.split('/').pop()!;
         await ctx.replyWithDocument({
           source: Buffer.from(newFile.content, 'utf-8'),
