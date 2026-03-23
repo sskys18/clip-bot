@@ -346,6 +346,151 @@ async function runResearch(ctx: any, company: string, job: string) {
   }
 }
 
+// --- Portfolio fetching ---
+const PORTFOLIO_PATH = 'Project/Resume';
+const MAX_PORTFOLIO_FILES = 20;
+const MAX_PORTFOLIO_BYTES = 200 * 1024;
+const MAX_FILE_BYTES = 50 * 1024;
+
+async function fetchPortfolio(): Promise<{ files: Array<{ path: string; content: string }>; warnings: string[] }> {
+  const warnings: string[] = [];
+  const filePaths = await listFolder(PORTFOLIO_PATH);
+
+  if (filePaths.length === 0) {
+    warnings.push('No portfolio files found in Project/Resume/. Generating with research only.');
+    return { files: [], warnings };
+  }
+
+  const files: Array<{ path: string; content: string }> = [];
+  let totalBytes = 0;
+
+  const toFetch = filePaths.slice(0, MAX_PORTFOLIO_FILES);
+  if (filePaths.length > MAX_PORTFOLIO_FILES) {
+    warnings.push(`Portfolio has ${filePaths.length} files, using first ${MAX_PORTFOLIO_FILES}.`);
+  }
+
+  for (const fp of toFetch) {
+    try {
+      const content = await fetchFile(fp);
+      if (!content) continue;
+      const bytes = new TextEncoder().encode(content).length;
+      if (bytes > MAX_FILE_BYTES) {
+        warnings.push(`Skipped ${fp} (${Math.round(bytes / 1024)}KB > 50KB limit)`);
+        continue;
+      }
+      if (totalBytes + bytes > MAX_PORTFOLIO_BYTES) {
+        warnings.push(`Reached 200KB limit, skipped remaining files starting from ${fp}`);
+        break;
+      }
+      totalBytes += bytes;
+      files.push({ path: fp, content });
+    } catch (err) {
+      warnings.push(`Failed to read ${fp}: ${(err as Error).message}`);
+    }
+  }
+
+  return { files, warnings };
+}
+
+// --- Generation helper ---
+async function runGeneration(ctx: any, state: ApplicationState) {
+  const taskKey = `generate-${state.company.toLowerCase()}`;
+
+  if (activeTasks.has(taskKey)) {
+    await ctx.reply(`Already generating for "${state.company}", please wait.`);
+    return;
+  }
+  activeTasks.add(taskKey);
+
+  const statusMsg = await ctx.reply(`"${state.company}" × "${state.job}" — generating application materials...`);
+  const heartbeat = startHeartbeat(
+    ctx, ctx.chat.id, statusMsg.message_id,
+    `"${state.company}" × "${state.job}" — Generating...`,
+  );
+
+  try {
+    // Fetch portfolio
+    const { files: portfolioFiles, warnings } = await fetchPortfolio();
+    if (warnings.length > 0) {
+      await ctx.reply(warnings.join('\n'));
+    }
+    state.portfolioFiles = portfolioFiles;
+
+    // Generate application materials
+    const { output, usage } = await generateApplication(
+      state.company,
+      state.job,
+      state.requirements!,
+      state.researchContent,
+      portfolioFiles,
+    );
+
+    // Accumulate usage
+    if (usage) {
+      state.usage.inputTokens += usage.input_tokens;
+      state.usage.outputTokens += usage.output_tokens;
+      state.usage.costUsd += usage.cost_usd;
+    }
+
+    // Commit and send each file
+    const committed: string[] = [];
+    const failed: string[] = [];
+
+    for (const file of output.files) {
+      try {
+        const filename = file.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+        const filepath = await commitToGitHub(filename, file.content);
+        committed.push(filepath);
+
+        const safeName = filepath.split('/').pop()!;
+        await ctx.replyWithDocument({
+          source: Buffer.from(file.content, 'utf-8'),
+          filename: safeName,
+        });
+      } catch (err) {
+        console.error(`Failed to commit ${file.filename}:`, err);
+        failed.push(file.filename);
+      }
+    }
+
+    // Summary message
+    heartbeat.stop();
+    const fileList = output.files
+      .map((f, i) => `${i + 1}. ${f.filename} (${f.type})`)
+      .join('\n');
+
+    let summaryMsg = `Generated ${committed.length} files for "${state.company}":\n${fileList}`;
+    if (failed.length > 0) {
+      summaryMsg += `\n\nFailed to commit: ${failed.join(', ')}`;
+    }
+    if (usage) {
+      const genUsage = `Tokens: ${Math.round(usage.input_tokens / 1000)}k in / ${Math.round(usage.output_tokens / 1000)}k out | ~$${usage.cost_usd.toFixed(2)}`;
+      summaryMsg += `\n${genUsage}`;
+      summaryMsg += `\nTotal: ${formatUsage(state.usage)}`;
+    }
+    summaryMsg += `\n\n${output.summary}`;
+
+    await ctx.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      summaryMsg,
+    );
+
+    // Phase 4: enter redo mode
+    state.generatedFiles = output.files;
+    awaitingRedo.set(ctx.from.id, state);
+    await ctx.reply('Reply with a number to redo a file, or /cancel to finish.');
+
+  } catch (err) {
+    console.error('Generation failed:', err);
+    await ctx.reply(`Generation failed: ${(err as Error).message}`);
+  } finally {
+    heartbeat.stop();
+    activeTasks.delete(taskKey);
+  }
+}
+
 // --- Text handler ---
 bot.on('text', async (ctx) => {
   const text = ctx.message.text;
@@ -353,7 +498,71 @@ bot.on('text', async (ctx) => {
 
   const userId = ctx.from.id;
 
-  // If awaiting job title for company research
+  // 1. Redo check
+  const redoState = awaitingRedo.get(userId);
+  if (redoState) {
+    const num = parseInt(text.trim());
+    if (!isNaN(num) && redoState.generatedFiles && num >= 1 && num <= redoState.generatedFiles.length) {
+      const fileToRedo = redoState.generatedFiles[num - 1];
+      await ctx.reply(`Redoing "${fileToRedo.filename}"...`);
+      try {
+        const { file: newFile, usage } = await redoSingleFile(
+          redoState.company,
+          redoState.job,
+          redoState.requirements!,
+          redoState.researchContent,
+          redoState.portfolioFiles ?? [],
+          fileToRedo,
+        );
+
+        // Accumulate usage
+        if (usage) {
+          redoState.usage.inputTokens += usage.input_tokens;
+          redoState.usage.outputTokens += usage.output_tokens;
+          redoState.usage.costUsd += usage.cost_usd;
+        }
+
+        // Commit and send
+        const filename = newFile.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
+        const filepath = await commitToGitHub(filename, newFile.content);
+        const safeName = filepath.split('/').pop()!;
+        await ctx.replyWithDocument({
+          source: Buffer.from(newFile.content, 'utf-8'),
+          filename: safeName,
+        });
+
+        // Update generatedFiles with new version
+        redoState.generatedFiles[num - 1] = newFile;
+
+        let msg = `Redone: ${newFile.filename}`;
+        if (usage) {
+          msg += `\nTokens: ${Math.round(usage.input_tokens / 1000)}k in / ${Math.round(usage.output_tokens / 1000)}k out | ~$${usage.cost_usd.toFixed(2)}`;
+          msg += `\nTotal: ${formatUsage(redoState.usage)}`;
+        }
+        await ctx.reply(msg);
+        await ctx.reply('Reply with a number to redo another file, or /cancel to finish.');
+      } catch (err) {
+        console.error('Redo failed:', err);
+        await ctx.reply(`Redo failed: ${(err as Error).message}`);
+        await ctx.reply('Reply with a number to redo another file, or /cancel to finish.');
+      }
+    } else {
+      awaitingRedo.delete(userId);
+      await ctx.reply('Redo cancelled.');
+    }
+    return;
+  }
+
+  // 2. Requirements input
+  const reqState = awaitingRequirements.get(userId);
+  if (reqState) {
+    reqState.requirements = text.trim();
+    awaitingRequirements.delete(userId);
+    await runGeneration(ctx, reqState);
+    return;
+  }
+
+  // 3. Job title for company research (existing)
   const company = awaitingJob.get(userId);
   if (company) {
     awaitingJob.delete(userId);
@@ -366,7 +575,7 @@ bot.on('text', async (ctx) => {
     return;
   }
 
-  // Auto-clip if message contains a URL
+  // 4. Auto-clip if URL (existing)
   if (/https?:\/\/[^\s]+/.test(text)) {
     await runClip(ctx, text);
   }
