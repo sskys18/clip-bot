@@ -266,3 +266,222 @@ tags:
 
   return { report, usage: result.usage };
 }
+
+// --- Application Generation ---
+
+const HUMANIZER_KO_RULES = `## 한국어 AI 글쓰기 패턴 제거 가이드
+
+### 반드시 피해야 할 AI 패턴:
+1. 과도한 중요성 부여: "핵심적인", "획기적인", "전환점", "이정표" 등 과장 금지
+2. 홍보성 언어: "수려한", "빼어난", "매혹적인", "숨막히는" 등 광고 카피 금지
+3. ~하며/~하고 피상적 분석: "기여하며", "상징하고" 연속 연결 금지
+4. 모호한 출처: "전문가들은", "업계 관계자에 따르면" 등 구체적 출처 없는 인용 금지
+5. ~적(的) 접미사 남발: "혁신적", "체계적", "효과적" 한 문장에 여러 개 금지
+6. ~고 있다 진행형 남발: 모든 문장을 진행형으로 쓰지 말 것
+7. AI 특유 어휘: "아울러", "나아가", "이를 통해", "도모하다", "촉진하다" 등 고빈도 AI 어휘 금지
+8. 과도한 연결 표현: "이러한 점에서", "이러한 맥락에서", "한편" 매 문장 시작 금지
+9. 과도한 한자어: "도모하다", "기하다", "수립하다", "강구하다" 등 관료적 한자어 금지
+10. 부정 병렬구조: "~에 그치지 않고", "~뿐만 아니라" 과도 사용 금지
+11. 3의 법칙 남발: 아이디어를 무조건 3개씩 묶지 말 것
+12. 채움 표현: "이 목표를 달성하기 위해서는" → "이루려면", "현 시점에서 볼 때" → "지금"
+13. 과도한 헤징: "~일 수도 있다는 점에서 일정 부분 긍정적" 같은 약화 금지
+14. 막연한 긍정적 결론: "밝은 미래가 기대된다", "흥미진진한 여정" 금지
+15. 볼드체 남발: 키워드를 기계적으로 볼드 처리 금지
+16. 이모지 금지
+17. 챗봇 표현: "도움이 되셨으면", "궁금한 점이 있으시면" 금지
+18. 유의어 순환: 같은 대상을 계속 다른 말로 바꿔 부르지 말 것
+
+### 글쓰기 원칙:
+- 의견을 가져라: 중립적 나열 대신 판단을 담아라
+- 리듬을 바꿔라: 짧은 문장과 긴 문장을 섞어라
+- "나"를 써라: 1인칭이 비전문적인 게 아니다
+- 구체적 사실을 써라: 막연한 주장 대신 숫자와 사례
+- 감정을 구체적으로: "우려된다"가 아니라 구체적 상황 묘사
+- 사용자의 기존 자기소개서가 있다면 그 문체와 톤을 따라라`;
+
+export interface ApplicationFile {
+  filename: string;
+  content: string;
+  type: string;
+}
+
+export interface ApplicationOutput {
+  files: ApplicationFile[];
+  summary: string;
+}
+
+const APPLICATION_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    files: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          filename: { type: 'string' },
+          content: { type: 'string' },
+          type: { type: 'string' },
+        },
+        required: ['filename', 'content', 'type'],
+      },
+    },
+    summary: { type: 'string' },
+  },
+  required: ['files', 'summary'],
+});
+
+export async function generateApplication(
+  company: string,
+  job: string,
+  requirements: string,
+  researchContent: string,
+  portfolioFiles: Array<{ path: string; content: string }>,
+  onProgress?: ProgressCallback,
+): Promise<{ output: ApplicationOutput; usage: ClaudeUsage | null }> {
+  await onProgress?.('Generating application materials...');
+
+  const today = new Date().toISOString().split('T')[0];
+
+  const portfolioSection = portfolioFiles.length > 0
+    ? portfolioFiles.map(f => `### ${f.path}\n\n${f.content}`).join('\n\n---\n\n')
+    : '(포트폴리오 파일 없음)';
+
+  const prompt = `당신은 취업 지원서 작성 전문가입니다. 아래 자료를 바탕으로 맞춤형 지원 서류를 작성하세요.
+
+## 지원 정보
+- 기업: ${company}
+- 직무: ${job}
+- 지원 요건: ${requirements}
+- 작성 날짜: ${today}
+
+## 기업 분석 보고서
+
+${researchContent}
+
+## 포트폴리오 자료
+
+${portfolioSection}
+
+## 작성 지침
+
+1. 지원 요건을 분석하여 필요한 서류를 각각 별도 파일로 작성하세요.
+2. 각 서류는 포트폴리오의 실제 경험과 기업 분석을 교차 참조하여 작성하세요.
+3. 포트폴리오에 관련 경험이 없는 항목은 솔직하게 다른 강점으로 연결하세요.
+4. 글자 수 제한이 명시된 경우 반드시 지키세요.
+5. 갭 분석: 기업이 원하는 역량 vs 포트폴리오에서 드러나는 역량을 비교하여, 강조할 점과 보완할 점을 summary에 포함하세요.
+
+## 반드시 지킬 것: AI 글쓰기 패턴 제거
+
+${HUMANIZER_KO_RULES}
+
+## 출력 형식
+
+각 파일의 frontmatter:
+\`\`\`
+---
+date: ${today}
+source: company-application
+tags:
+  - source/application
+  - status/draft
+  - company/${company.replace(/\s+/g, '_')}
+---
+\`\`\`
+
+filename은 "${company}_<항목명>" 형태 (Underscore_Separated, .md 제외).
+summary에는 갭 분석 요약 + 각 파일 설명을 포함하세요.`;
+
+  const result = await callClaude(prompt, APPLICATION_SCHEMA, undefined, 10);
+  const output: ApplicationOutput = result.data;
+
+  if (!output.files || !Array.isArray(output.files) || output.files.length === 0) {
+    throw new Error('Application generation returned no files');
+  }
+
+  for (const file of output.files) {
+    if (!file.filename?.trim()) {
+      file.filename = `${company}_지원서류_${output.files.indexOf(file) + 1}`;
+    }
+  }
+
+  return { output, usage: result.usage };
+}
+
+const SINGLE_FILE_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    filename: { type: 'string' },
+    content: { type: 'string' },
+    type: { type: 'string' },
+  },
+  required: ['filename', 'content', 'type'],
+});
+
+export async function redoSingleFile(
+  company: string,
+  job: string,
+  requirements: string,
+  researchContent: string,
+  portfolioFiles: Array<{ path: string; content: string }>,
+  fileToRedo: ApplicationFile,
+): Promise<{ file: ApplicationFile; usage: ClaudeUsage | null }> {
+  const today = new Date().toISOString().split('T')[0];
+
+  const portfolioSection = portfolioFiles.length > 0
+    ? portfolioFiles.map(f => `### ${f.path}\n\n${f.content}`).join('\n\n---\n\n')
+    : '(포트폴리오 파일 없음)';
+
+  const prompt = `당신은 취업 지원서 작성 전문가입니다. 아래 자료를 바탕으로 하나의 지원 서류를 다시 작성하세요.
+
+## 지원 정보
+- 기업: ${company}
+- 직무: ${job}
+- 지원 요건: ${requirements}
+- 작성 날짜: ${today}
+
+## 기업 분석 보고서
+
+${researchContent}
+
+## 포트폴리오 자료
+
+${portfolioSection}
+
+## 다시 작성할 항목
+- 파일명: ${fileToRedo.filename}
+- 유형: ${fileToRedo.type}
+
+### 이전 버전:
+${fileToRedo.content}
+
+## 지침
+이전 버전과 다른 접근으로 더 나은 버전을 작성하세요. 같은 내용을 반복하지 마세요.
+
+## 반드시 지킬 것: AI 글쓰기 패턴 제거
+
+${HUMANIZER_KO_RULES}
+
+## 출력 형식
+frontmatter:
+\`\`\`
+---
+date: ${today}
+source: company-application
+tags:
+  - source/application
+  - status/draft
+  - company/${company.replace(/\s+/g, '_')}
+---
+\`\`\`
+
+filename은 "${fileToRedo.filename}" 그대로 사용.`;
+
+  const result = await callClaude(prompt, SINGLE_FILE_SCHEMA, undefined, 10);
+  const file: ApplicationFile = result.data;
+
+  if (!file.filename?.trim()) {
+    file.filename = fileToRedo.filename;
+  }
+
+  return { file, usage: result.usage };
+}
