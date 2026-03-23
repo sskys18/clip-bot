@@ -1,6 +1,49 @@
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN!;
 const GITHUB_REPO = process.env.GITHUB_REPO!;
 
+function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+export async function fetchFile(path: string): Promise<string | null> {
+  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+  const res = await fetch(apiUrl, {
+    headers: {
+      Authorization: `token ${GITHUB_TOKEN}`,
+      Accept: 'application/vnd.github.raw',
+    },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({}));
+    throw new Error(`GitHub API error: ${res.status} — ${err.message || 'unknown'}`);
+  }
+  return await res.text();
+}
+
+export async function listFolder(path: string): Promise<string[]> {
+  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(path)}`;
+  const res = await fetch(apiUrl, {
+    headers: { Authorization: `token ${GITHUB_TOKEN}` },
+  });
+  if (res.status === 404) return [];
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({}));
+    throw new Error(`GitHub API error: ${res.status} — ${err.message || 'unknown'}`);
+  }
+  const items: Array<{ path: string; type: string }> = await res.json();
+  const files: string[] = [];
+  for (const item of items) {
+    if (item.type === 'file') {
+      files.push(item.path);
+    } else if (item.type === 'dir') {
+      const nested = await listFolder(item.path);
+      files.push(...nested);
+    }
+  }
+  return files;
+}
+
 export async function commitToGitHub(filename: string, content: string): Promise<string> {
   let safeName = filename
     .replace(/[?/\\:*"<>|]/g, '')
@@ -15,7 +58,7 @@ export async function commitToGitHub(filename: string, content: string): Promise
   // Try until we find a name that doesn't collide
   while (true) {
     const filePath = `Resource/inbox/${finalName}`;
-    const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodeURIComponent(filePath)}`;
+    const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${encodePath(filePath)}`;
 
     // Check if file exists
     const check = await fetch(apiUrl, {
