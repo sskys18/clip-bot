@@ -5,6 +5,17 @@ export interface ResearchReport {
   content: string;
 }
 
+export interface ClaudeUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface ClaudeResult {
+  data: any;
+  usage: ClaudeUsage | null;
+}
+
 // --- Claude CLI helpers (same pattern as clipper.ts) ---
 
 function getCleanEnv(): Record<string, string> {
@@ -21,12 +32,13 @@ async function callClaude(
   prompt: string,
   schema: string,
   allowedTools?: string[],
-): Promise<any> {
+  maxTurns: number = 50,
+): Promise<ClaudeResult> {
   const args = ['claude', '-p', '--output-format', 'json', '--json-schema', schema];
   if (allowedTools?.length) {
     args.push('--allowedTools', allowedTools.join(','));
   }
-  args.push('--max-turns', '50');
+  args.push('--max-turns', String(maxTurns));
 
   const proc = Bun.spawn(args, {
     stdin: 'pipe',
@@ -50,13 +62,35 @@ async function callClaude(
 
   const outer = JSON.parse(stdout);
 
-  // Handle multiple possible output shapes (same as clipper.ts)
-  if (outer.structured_output) return outer.structured_output;
-  if (typeof outer.result === 'string' && outer.result.length > 0) return JSON.parse(outer.result);
-  if (outer.result && typeof outer.result === 'object') return outer.result;
-  if (outer.queries || outer.filename) return outer;
+  // Extract usage from Claude CLI JSON output
+  let usage: ClaudeUsage | null = null;
+  if (outer.usage) {
+    const inputTokens = (outer.usage.input_tokens ?? 0)
+      + (outer.usage.cache_creation_input_tokens ?? 0)
+      + (outer.usage.cache_read_input_tokens ?? 0);
+    const outputTokens = outer.usage.output_tokens ?? 0;
+    usage = {
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      cost_usd: outer.total_cost_usd ?? 0,
+    };
+  }
 
-  throw new Error(`Unexpected claude output: ${stdout.substring(0, 500)}`);
+  // Extract structured data (same logic as before)
+  let data: any;
+  if (outer.structured_output) {
+    data = outer.structured_output;
+  } else if (typeof outer.result === 'string' && outer.result.length > 0) {
+    data = JSON.parse(outer.result);
+  } else if (outer.result && typeof outer.result === 'object') {
+    data = outer.result;
+  } else if (outer.queries || outer.filename) {
+    data = outer;
+  } else {
+    throw new Error(`Unexpected claude output: ${stdout.substring(0, 500)}`);
+  }
+
+  return { data, usage };
 }
 
 // --- Phase 0: Parse company input ---
@@ -91,7 +125,8 @@ Examples:
 
 Input: "${input}"`;
 
-  return await callClaude(prompt, PARSE_SCHEMA);
+  const result = await callClaude(prompt, PARSE_SCHEMA);
+  return result.data;
 }
 
 // --- Research ---
@@ -113,7 +148,7 @@ export async function research(
   company: string,
   job: string,
   onProgress?: ProgressCallback,
-): Promise<ResearchReport> {
+): Promise<{ report: ResearchReport; usage: ClaudeUsage | null }> {
   await onProgress?.('Researching...');
 
   const today = new Date().toISOString().split('T')[0];
@@ -214,11 +249,12 @@ tags:
 - filename은 "${company}_기업분석" 형태 (Underscore_Separated, .md 제외)`;
 
   console.log('[research] starting agentic research with WebSearch + WebFetch');
-  const report: ResearchReport = await callClaude(
+  const result = await callClaude(
     prompt,
     REPORT_SCHEMA,
     ['WebSearch', 'WebFetch'],
   );
+  const report: ResearchReport = result.data;
 
   if (!report.filename || !report.content) {
     throw new Error('Research report missing filename or content');
@@ -228,5 +264,5 @@ tags:
     report.filename = `${company}_기업분석`;
   }
 
-  return report;
+  return { report, usage: result.usage };
 }

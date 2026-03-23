@@ -199,7 +199,7 @@ async function runResearch(ctx: any, company: string, job: string) {
   );
 
   try {
-    const report = await research(company, job, async (msg) => {
+    const { report, usage: researchUsage } = await research(company, job, async (msg) => {
       const label = `"${company}" × "${job}" — ${msg}`;
       heartbeat.updateLabel(label);
       try {
@@ -225,11 +225,17 @@ async function runResearch(ctx: any, company: string, job: string) {
     });
 
     heartbeat.stop();
+    let completionMsg = `"${company}" research complete!\n${filepath}`;
+    if (researchUsage) {
+      const inK = Math.round(researchUsage.input_tokens / 1000);
+      const outK = Math.round(researchUsage.output_tokens / 1000);
+      completionMsg += `\nTokens: ${inK}k in / ${outK}k out | ~$${researchUsage.cost_usd.toFixed(2)}`;
+    }
     await ctx.telegram.editMessageText(
       ctx.chat.id,
       statusMsg.message_id,
       undefined,
-      `"${company}" research complete!\n${filepath}`
+      completionMsg,
     );
   } catch (err) {
     console.error('Research failed:', err);
