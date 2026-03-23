@@ -13,7 +13,7 @@ import type { ApplicationFile, ClaudeUsage } from './researcher.ts';
 
 // --- Startup validation ---
 function validateStartup() {
-  const required = ['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'CLAUDE_CODE_OAUTH_TOKEN', 'GITHUB_TOKEN', 'GITHUB_REPO'];
+  const required = ['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'CLAUDE_CODE_OAUTH_TOKEN', 'USER_CONFIG'];
   const missing = required.filter(k => !process.env[k]);
   if (missing.length) throw new Error(`Missing env vars: ${missing.join(', ')}`);
 

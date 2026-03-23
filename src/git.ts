@@ -7,13 +7,12 @@ export interface GitConfig {
 
 const userConfigs: Record<string, GitConfig> = JSON.parse(process.env.USER_CONFIG || '{}');
 
-const defaultConfig: GitConfig = {
-  token: process.env.GITHUB_TOKEN!,
-  repo: process.env.GITHUB_REPO!,
-};
-
 export function getGitConfig(userId: number): GitConfig {
-  return userConfigs[String(userId)] || defaultConfig;
+  const config = userConfigs[String(userId)];
+  if (!config) {
+    throw new Error(`No GitHub config found for user ${userId}. Add them to USER_CONFIG.`);
+  }
+  return config;
 }
 
 // --- Helpers ---
@@ -24,7 +23,7 @@ function encodePath(path: string): string {
 
 // --- Read operations ---
 
-export async function fetchFile(path: string, config: GitConfig = defaultConfig): Promise<string | null> {
+export async function fetchFile(path: string, config: GitConfig): Promise<string | null> {
   const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
     headers: {
@@ -40,7 +39,7 @@ export async function fetchFile(path: string, config: GitConfig = defaultConfig)
   return await res.text();
 }
 
-export async function listFolder(path: string, config: GitConfig = defaultConfig): Promise<string[]> {
+export async function listFolder(path: string, config: GitConfig): Promise<string[]> {
   const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
     headers: { Authorization: `token ${config.token}` },
@@ -65,7 +64,7 @@ export async function listFolder(path: string, config: GitConfig = defaultConfig
 
 // --- Write operations ---
 
-export async function commitFile(path: string, content: string, message: string, config: GitConfig = defaultConfig): Promise<void> {
+export async function commitFile(path: string, content: string, message: string, config: GitConfig): Promise<void> {
   const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(path)}`;
   const res = await fetch(apiUrl, {
     method: 'PUT',
@@ -85,7 +84,7 @@ export async function commitFile(path: string, content: string, message: string,
   }
 }
 
-export async function commitToGitHub(filename: string, content: string, config: GitConfig = defaultConfig): Promise<string> {
+export async function commitToGitHub(filename: string, content: string, config: GitConfig): Promise<string> {
   let safeName = filename
     .replace(/[?/\\:*"<>|]/g, '')
     .replace(/\s+/g, '_')

@@ -40,7 +40,7 @@ if (extractOnly) {
 }
 
 // Clip via Claude
-const gitConfig = getGitConfig(0);
+const gitConfig = getGitConfig(7934984018);
 const note = await clip(url, extracted, sourceType, gitConfig);
 console.log(`Filename: ${note.filename}`);
 console.log(note.content.substring(0, 1000));
