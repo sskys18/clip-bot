@@ -58,24 +58,26 @@ bun start
 | Web/Blog | Any URL | Readability + JSDOM |
 | Plain text | No URL detected | Passed directly to Claude |
 
-## Deployment (systemd)
+## Portfolio Setup
 
-```ini
-[Unit]
-Description=Obsidian Clip Bot
-After=network-online.target
+To use the `/company` application generation feature, create a `Project/Resume/` folder in your Obsidian vault with your portfolio materials:
 
-[Service]
-Type=simple
-User=you
-WorkingDirectory=/home/you/obsidian-clip-bot
-ExecStart=/usr/bin/node src/index.js
-Restart=always
-RestartSec=10
-EnvironmentFile=/home/you/obsidian-clip-bot/.env
+```
+Project/Resume/
+  projects.md        — project descriptions, tech stack, outcomes
+  experience.md      — work history, roles, achievements
+  skills.md          — technical + soft skills inventory
+  stories.md         — reusable narratives (teamwork, challenges, motivation)
+  자기소개서/
+    삼성전자_2025.md  — previously submitted cover letters
+```
 
-[Install]
-WantedBy=multi-user.target
+No strict format required — free-form markdown is fine.
+
+## Deployment (pm2)
+
+```bash
+pm2 start "bun run start" --name clip-bot
 ```
 
 ## How It Works
