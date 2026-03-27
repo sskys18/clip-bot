@@ -39,7 +39,7 @@ bot.use((ctx, next) => {
   return next();
 });
 
-bot.start((ctx) => ctx.reply('Obsidian Vault Bot\n\nSend a URL to clip, or ask me anything about your vault.'));
+bot.start((ctx) => ctx.reply('Obsidian Vault Bot\n\nSend a URL to clip, or ask me anything about your vault.', { reply_markup: { remove_keyboard: true } }));
 
 // Set bot commands (removes old /company from menu)
 bot.telegram.setMyCommands([
