@@ -57,6 +57,16 @@ export async function callClaude(
 
   const outer = JSON.parse(stdout);
 
+  // Handle error subtypes (e.g. error_max_turns)
+  if (outer.subtype?.startsWith('error_')) {
+    // Try to extract structured output even from error responses
+    if (outer.structured_output) {
+      // Got partial data, use it
+    } else {
+      throw new Error(`Claude ${outer.subtype}: ${outer.result?.substring?.(0, 200) || 'no output'}`);
+    }
+  }
+
   // Extract usage from Claude CLI JSON output
   let usage: ClaudeUsage | null = null;
   if (outer.usage) {

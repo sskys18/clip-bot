@@ -34,14 +34,23 @@ export async function classifyIntent(text: string, userId: number): Promise<Inte
     return { type: 'clip', url: urlMatch[0], confidence: 'high' };
   }
 
-  const prompt = `Classify this Telegram message. The user is either:
-1. Asking a question about their notes/knowledge ("question")
-2. Preparing a job application — mentions a company name + position and/or application requirements ("research")
+  const prompt = `Classify this Telegram message into one of two categories:
 
-If it's "research", extract company, job title, and requirements from the message.
-If it's "question", extract the query.
+1. "research" — The user wants to prepare a job application. The message mentions a company name AND/OR a job position AND/OR application requirements (이력서, 자기소개서, 포트폴리오, 채용, 지원, etc). Extract company, job, and requirements.
+2. "question" — The user is asking a question about their personal notes/knowledge vault.
 
-Set confidence to "high" if you're sure, "low" if the message is ambiguous (e.g. just a company name with no context, or a short phrase).
+Examples of "research":
+- "토스 Server Developer (블록체인)\n이력서 및 경력기술서\n포트폴리오" → company="토스", job="Server Developer (블록체인)", requirements="이력서 및 경력기술서, 포트폴리오"
+- "삼성전자 반도체 공정 엔지니어" → company="삼성전자", job="반도체 공정 엔지니어"
+- "한화시스템 ICT 부문 신입사원 채용" → company="한화시스템", job="ICT 부문 신입사원"
+- "카카오" → company="카카오" (confidence: low)
+
+Examples of "question":
+- "내 크립토 전략 요약해줘"
+- "프로젝트 목록 보여줘"
+- "TypeScript 관련 노트 있어?"
+
+Set confidence to "high" if clear, "low" if ambiguous.
 
 Message:
 ${text}`;
