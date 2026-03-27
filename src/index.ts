@@ -41,6 +41,11 @@ bot.use((ctx, next) => {
 
 bot.start((ctx) => ctx.reply('Obsidian Vault Bot\n\nSend a URL to clip, or ask me anything about your vault.'));
 
+// Set bot commands (removes old /company from menu)
+bot.telegram.setMyCommands([
+  { command: 'cancel', description: 'Cancel current task' },
+]);
+
 // --- State ---
 const activeTasks = new Set<string>();
 
