@@ -231,7 +231,7 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
     heartbeat.updateLabel(`"${company}" — Searching vault for relevant experience...`);
     const entries = await getIndex(gitConfig);
     const relevantQuery = `${company} ${job} 이력서 경력 프로젝트 경험 기술`;
-    const relevantPaths = await selectFiles(relevantQuery, entries, 15);
+    const relevantPaths = await selectFiles(relevantQuery, entries, 8);
 
     const portfolioFiles: Array<{ path: string; content: string }> = [];
     let totalBytes = 0;
