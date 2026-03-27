@@ -55,6 +55,10 @@ export async function callClaude(
     throw new Error(`claude exited ${exitCode}: ${stderr}`);
   }
 
+  if (!stdout.trim()) {
+    throw new Error('Claude CLI returned empty output');
+  }
+
   const outer = JSON.parse(stdout);
 
   // Handle error subtypes (e.g. error_max_turns)
