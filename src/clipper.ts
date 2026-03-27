@@ -71,3 +71,16 @@ Two fields:
 
   return note;
 }
+
+export function appendRelatedNotes(content: string, relatedPaths: string[]): string {
+  if (relatedPaths.length === 0) return content;
+
+  const links = relatedPaths
+    .map(p => {
+      const name = p.split('/').pop()!.replace(/\.md$/, '');
+      return `- [[${name}]]`;
+    })
+    .join('\n');
+
+  return `${content}\n\n## Related\n\n${links}\n`;
+}
