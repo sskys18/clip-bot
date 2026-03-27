@@ -1,3 +1,4 @@
+import { callClaude } from './claude.ts';
 import type { GitConfig } from './git.ts';
 
 const FORMAT_SPEC_PATH = '.claude/skills/clip/references/note-format.md';
@@ -55,52 +56,8 @@ Two fields:
 
   const prompt = `${formatSpec}\n\n${botInstruction}\n\n${userMessage}`;
 
-  // Strip CLAUDECODE env vars to prevent nested session detection/hooks
-  const cleanEnv: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('CLAUDECODE') && value !== undefined) {
-      cleanEnv[key] = value;
-    }
-  }
-
-  const proc = Bun.spawn(
-    ['claude', '-p', '--output-format', 'json', '--json-schema', SCHEMA],
-    {
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: cleanEnv,
-    }
-  );
-
-  proc.stdin.write(prompt);
-  await proc.stdin.end();
-
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) {
-    throw new Error(`claude exited ${exitCode}: ${stderr}`);
-  }
-
-  const outer = JSON.parse(stdout);
-
-  // Handle multiple possible output shapes
-  let note: ClipNote;
-  if (outer.structured_output?.filename && outer.structured_output?.content) {
-    note = outer.structured_output;
-  } else if (typeof outer.result === 'string' && outer.result.length > 0) {
-    note = JSON.parse(outer.result);
-  } else if (outer.result && typeof outer.result === 'object') {
-    note = outer.result;
-  } else if (outer.filename && outer.content) {
-    note = outer;
-  } else {
-    throw new Error(`Unexpected claude output structure: ${stdout.substring(0, 500)}`);
-  }
+  const result = await callClaude(prompt, SCHEMA, undefined, 1);
+  const note: ClipNote = result.data;
 
   if (!note.filename || !note.content) {
     throw new Error(`Parsed note missing fields — filename: ${!!note.filename}, content: ${!!note.content}`);
