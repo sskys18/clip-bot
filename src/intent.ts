@@ -10,11 +10,11 @@ export interface Intent {
   confidence: 'high' | 'low';
 }
 
+// Only "question" and "research" — URLs are caught before calling Claude
 const INTENT_SCHEMA = JSON.stringify({
   type: 'object',
   properties: {
-    type: { type: 'string', enum: ['clip', 'question', 'research'] },
-    url: { type: 'string' },
+    type: { type: 'string', enum: ['question', 'research'] },
     company: { type: 'string' },
     job: { type: 'string' },
     requirements: { type: 'string' },
@@ -56,7 +56,7 @@ Message:
 ${text}`;
 
   try {
-    const result = await callClaude(prompt, INTENT_SCHEMA, undefined, 3);
+    const result = await callClaude(prompt, INTENT_SCHEMA, [], 3);
     let intent: Intent = result.data;
 
     // Follow-up detection: if confidence is low and we have a recent intent, merge
