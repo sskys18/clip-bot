@@ -62,6 +62,23 @@ export async function listFolder(path: string, config: GitConfig): Promise<strin
   return files;
 }
 
+// --- Tree operations ---
+
+export async function getRepoTree(config: GitConfig): Promise<string[]> {
+  const apiUrl = `https://api.github.com/repos/${config.repo}/git/trees/main?recursive=1`;
+  const res = await fetch(apiUrl, {
+    headers: { Authorization: `token ${config.token}` },
+  });
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({}));
+    throw new Error(`GitHub Trees API error: ${res.status} — ${err.message || 'unknown'}`);
+  }
+  const data: { tree: Array<{ path: string; type: string }> } = await res.json();
+  return data.tree
+    .filter(item => item.type === 'blob' && item.path.endsWith('.md'))
+    .map(item => item.path);
+}
+
 // --- Write operations ---
 
 export async function commitFile(path: string, content: string, message: string, config: GitConfig): Promise<void> {

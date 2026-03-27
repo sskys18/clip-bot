@@ -1,3 +1,4 @@
 node_modules/
 .env
 .venv/
+vault-index-*.json
