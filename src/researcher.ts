@@ -273,7 +273,7 @@ tags:
 filename은 "${company}_<항목명>" 형태 (Underscore_Separated, .md 제외).
 summary에는 갭 분석 요약 + 각 파일 설명을 포함하세요.`;
 
-  const result = await callClaude(prompt, APPLICATION_SCHEMA, undefined, 10);
+  const result = await callClaude(prompt, APPLICATION_SCHEMA, [], 5);
   const output: ApplicationOutput = result.data;
 
   if (!output.files || !Array.isArray(output.files) || output.files.length === 0) {
