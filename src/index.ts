@@ -230,8 +230,10 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
     // Phase 2: Select relevant vault files (replaces fetchPortfolio)
     heartbeat.updateLabel(`"${company}" — Searching vault for relevant experience...`);
     const entries = await getIndex(gitConfig);
-    const relevantQuery = `${company} ${job} 이력서 경력 프로젝트 경험 기술`;
-    const relevantPaths = await selectFiles(relevantQuery, entries, 8);
+    // Filter out Resource/inbox (bot-generated clips) to prioritize real notes
+    const filteredEntries = entries.filter(e => !e.path.startsWith('Resource/inbox/'));
+    const relevantQuery = `Find notes about the user's real projects, skills, experiences, and achievements that are relevant to applying for "${job}" at "${company}". Prioritize: project documentation, technical notes, personal experiences, MOCs, and portfolio content. Exclude previously generated application materials.`;
+    const relevantPaths = await selectFiles(relevantQuery, filteredEntries, 8);
 
     const portfolioFiles: Array<{ path: string; content: string }> = [];
     let totalBytes = 0;
