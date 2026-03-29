@@ -56,7 +56,7 @@ Two fields:
 
   const prompt = `${formatSpec}\n\n${botInstruction}\n\n${userMessage}`;
 
-  const result = await callClaude(prompt, SCHEMA, [], 3);
+  const result = await callClaude(prompt, SCHEMA, undefined, 5);
   const note: ClipNote = result.data;
 
   if (!note.filename || !note.content) {

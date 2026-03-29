@@ -161,6 +161,6 @@ ${query}
 
 Return ONLY the file paths that are relevant. If fewer than ${maxFiles} are relevant, return fewer. Return an empty array if nothing matches.`;
 
-  const result = await callClaude(prompt, FILE_SELECTION_SCHEMA, [], 3);
+  const result = await callClaude(prompt, FILE_SELECTION_SCHEMA, undefined, 5);
   return result.data.paths;
 }

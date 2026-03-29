@@ -56,7 +56,7 @@ Message:
 ${text}`;
 
   try {
-    const result = await callClaude(prompt, INTENT_SCHEMA, [], 3);
+    const result = await callClaude(prompt, INTENT_SCHEMA, undefined, 5);
     let intent: Intent = result.data;
 
     // Follow-up detection: if confidence is low and we have a recent intent, merge

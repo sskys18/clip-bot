@@ -62,6 +62,6 @@ ${notesSection}
 
 ${question}`;
 
-  const result = await callClaude(prompt, ANSWER_SCHEMA, [], 3);
+  const result = await callClaude(prompt, ANSWER_SCHEMA, undefined, 5);
   return result.data.answer;
 }

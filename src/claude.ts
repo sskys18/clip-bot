@@ -30,9 +30,9 @@ export async function callClaude(
   maxTurns: number = 50,
 ): Promise<ClaudeResult> {
   const args = ['claude', '-p', '--output-format', 'json', '--json-schema', schema];
-  // When allowedTools is explicitly set (even empty), pass it to restrict tool access
-  // Empty array = no tools allowed (prevents agentic behavior for classification/Q&A)
-  if (allowedTools !== undefined) {
+  // Only pass --allowedTools when there are specific tools to allow
+  // Empty array or undefined = don't pass flag (let Claude decide, controlled by maxTurns)
+  if (allowedTools && allowedTools.length > 0) {
     args.push('--allowedTools', allowedTools.join(','));
   }
   args.push('--max-turns', String(maxTurns));
