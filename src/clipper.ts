@@ -38,7 +38,10 @@ export async function clip(source: string, extracted: string, sourceType: string
 
   const formatSpec = await getFormatSpec(gitConfig);
 
-  const botInstruction = `## Output
+  const botInstruction = `## Korean Section
+At the bottom of every note, add a "## 한국어 요약" section with a Korean summary of the content. Write naturally in Korean, not a literal translation — summarize the key points concisely.
+
+## Output
 Respond with ONLY a valid JSON object. No markdown fences, no preamble.
 Two fields:
 - "filename": Underscore_Separated_Title (no .md extension)
