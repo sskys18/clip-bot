@@ -101,7 +101,7 @@ export async function commitFile(path: string, content: string, message: string,
   }
 }
 
-export async function commitToGitHub(filename: string, content: string, config: GitConfig): Promise<string> {
+export async function commitToGitHub(filename: string, content: string, config: GitConfig, folder: string = 'Resource/inbox'): Promise<string> {
   let safeName = filename
     .replace(/[?/\\:*"<>|]/g, '')
     .replace(/\s+/g, '_')
@@ -114,7 +114,7 @@ export async function commitToGitHub(filename: string, content: string, config: 
 
   // Try until we find a name that doesn't collide
   while (true) {
-    const filePath = `Resource/inbox/${finalName}`;
+    const filePath = `${folder}/${finalName}`;
     const apiUrl = `https://api.github.com/repos/${config.repo}/contents/${encodePath(filePath)}`;
 
     // Check if file exists
