@@ -214,7 +214,7 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
   try {
     // Phase 1: Check cache or research
     const sanitized = sanitizeFilename(company);
-    const researchPath = `Area/transition/research/${sanitized}_기업분석.md`;
+    const researchPath = `Area/Transition/research/${sanitized}_기업분석.md`;
     let researchContent: string;
 
     const existing = await fetchFile(researchPath, gitConfig).catch(() => null);
@@ -233,7 +233,7 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
     // Phase 2: Select relevant vault files (replaces fetchPortfolio)
     heartbeat.updateLabel(`"${company}" — Searching vault for relevant experience...`);
     const entries = await getIndex(gitConfig);
-    const relevantQuery = `Find notes about the user's real projects, skills, experiences, and achievements that are relevant to applying for "${job}" at "${company}". Prioritize: project documentation, technical notes, personal experiences, MOCs, and portfolio content. Past company research (Area/transition/research/) and clipped references (Resource/inbox/) may also be useful as context.`;
+    const relevantQuery = `Find notes about the user's real projects, skills, experiences, and achievements that are relevant to applying for "${job}" at "${company}". Prioritize: project documentation, technical notes, personal experiences, MOCs, and portfolio content. Past company research (Area/Transition/research/) and clipped references (Resource/inbox/) may also be useful as context.`;
     const relevantPaths = await selectFiles(relevantQuery, entries, 8);
 
     const portfolioFiles: Array<{ path: string; content: string }> = [];
@@ -269,7 +269,7 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
     for (const file of output.files) {
       try {
         const filename = file.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-        const filepath = await commitToGitHub(filename, file.content, gitConfig, 'Area/transition/applications');
+        const filepath = await commitToGitHub(filename, file.content, gitConfig, 'Area/Transition/applications');
         committed.push(filepath);
         const safeName = filepath.split('/').pop()!;
         await ctx.replyWithDocument({
@@ -312,7 +312,7 @@ async function doResearch(
   }
 
   const filename = report.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-  const filepath = await commitToGitHub(filename, report.content, gitConfig, 'Area/transition/research');
+  const filepath = await commitToGitHub(filename, report.content, gitConfig, 'Area/Transition/research');
   console.log(`[research] committed to ${filepath}`);
 
   const safeName = filepath.split('/').pop()!;

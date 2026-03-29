@@ -1,8 +1,8 @@
 /**
  * One-time migration: move career files from Resource/inbox/ to new PARA folders.
  *
- * - *_기업분석.md → Area/transition/research/
- * - Files with source/application tag → Area/transition/applications/
+ * - *_기업분석.md → Area/Transition/research/
+ * - Files with source/application tag → Area/Transition/applications/
  *
  * Usage: bun scripts/migrate-folders.ts
  */
@@ -110,10 +110,10 @@ async function migrateRepo(cfg: RepoConfig) {
     const filename = file.path.split('/').pop()!;
 
     if (isResearch(filename)) {
-      const newPath = `Area/transition/research/${filename}`;
+      const newPath = `Area/Transition/research/${filename}`;
       console.log(`[research] ${file.path} → ${newPath}`);
       const content = await fetchContent(file.path, cfg);
-      await createFile(newPath, content, `migrate: ${filename} → Area/transition/research/`, cfg);
+      await createFile(newPath, content, `migrate: ${filename} → Area/Transition/research/`, cfg);
       await deleteFile(file.path, file.sha, `migrate: remove ${filename} from Resource/inbox/`, cfg);
       moved++;
       continue;
@@ -121,9 +121,9 @@ async function migrateRepo(cfg: RepoConfig) {
 
     const content = await fetchContent(file.path, cfg);
     if (isApplication(content)) {
-      const newPath = `Area/transition/applications/${filename}`;
+      const newPath = `Area/Transition/applications/${filename}`;
       console.log(`[application] ${file.path} → ${newPath}`);
-      await createFile(newPath, content, `migrate: ${filename} → Area/transition/applications/`, cfg);
+      await createFile(newPath, content, `migrate: ${filename} → Area/Transition/applications/`, cfg);
       await deleteFile(file.path, file.sha, `migrate: remove ${filename} from Resource/inbox/`, cfg);
       moved++;
       continue;

@@ -14,8 +14,8 @@ All bot-generated content goes to `Resource/inbox/`, then Phase 2 blanket-exclud
 | Content Type | Old Path | New Path |
 |---|---|---|
 | Web clips | `Resource/inbox/{name}.md` | `Resource/inbox/{name}.md` (unchanged) |
-| Company research | `Resource/inbox/{Company}_기업분석.md` | `Area/transition/research/{Company}_기업분석.md` |
-| Application materials | `Resource/inbox/{Company}_이력서.md` etc. | `Area/transition/applications/{Company}_{type}.md` |
+| Company research | `Resource/inbox/{Company}_기업분석.md` | `Area/Transition/research/{Company}_기업분석.md` |
+| Application materials | `Resource/inbox/{Company}_이력서.md` etc. | `Area/Transition/applications/{Company}_{type}.md` |
 
 ### Code Changes
 
@@ -37,9 +37,9 @@ Replace hardcoded `Resource/inbox/` with `${folder}/`.
 #### 2. `src/index.ts` — Path constants and call sites
 
 - Clips: `commitToGitHub(name, content, config)` — uses default `Resource/inbox`
-- Research: `commitToGitHub(name, content, config, 'Area/transition/research')`
-- Applications: `commitToGitHub(name, content, config, 'Area/transition/applications')`
-- Research cache path: `Area/transition/research/${sanitized}_기업분석.md`
+- Research: `commitToGitHub(name, content, config, 'Area/Transition/research')`
+- Applications: `commitToGitHub(name, content, config, 'Area/Transition/applications')`
+- Research cache path: `Area/Transition/research/${sanitized}_기업분석.md`
 
 #### 3. `src/index.ts` — Phase 2 filter removal
 
@@ -54,8 +54,8 @@ Use `entries` directly in `selectFiles()` — let Claude decide what's relevant 
 
 A one-time script (`scripts/migrate-folders.ts`) that:
 1. Lists files in `Resource/inbox/` via GitHub API
-2. Identifies `*_기업분석.md` → move to `Area/transition/research/`
-3. Identifies application files (source/application tag) → move to `Area/transition/applications/`
+2. Identifies `*_기업분석.md` → move to `Area/Transition/research/`
+3. Identifies application files (source/application tag) → move to `Area/Transition/applications/`
 4. GitHub API doesn't have "move" — so: fetch content, create at new path, delete old path
 
 ## Non-changes
