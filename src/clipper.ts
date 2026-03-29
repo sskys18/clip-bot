@@ -24,13 +24,15 @@ const SCHEMA = JSON.stringify({
   properties: {
     filename: { type: 'string' },
     content: { type: 'string' },
+    korean_summary: { type: 'string' },
   },
-  required: ['filename', 'content'],
+  required: ['filename', 'content', 'korean_summary'],
 });
 
 export interface ClipNote {
   filename: string;
   content: string;
+  koreanSummary: string;
 }
 
 export async function clip(source: string, extracted: string, sourceType: string, gitConfig: GitConfig): Promise<ClipNote> {
@@ -38,14 +40,12 @@ export async function clip(source: string, extracted: string, sourceType: string
 
   const formatSpec = await getFormatSpec(gitConfig);
 
-  const botInstruction = `## Korean Section
-At the bottom of every note, add a "## 한국어 요약" section with a Korean summary of the content. Write naturally in Korean, not a literal translation — summarize the key points concisely.
-
-## Output
+  const botInstruction = `## Output
 Respond with ONLY a valid JSON object. No markdown fences, no preamble.
-Two fields:
+Three fields:
 - "filename": Underscore_Separated_Title (no .md extension)
-- "content": Full markdown note starting with YAML frontmatter`;
+- "content": Full markdown note starting with YAML frontmatter (English only, no Korean section)
+- "korean_summary": A concise Korean summary of the content (2-4 sentences). Write naturally in Korean, not a literal translation — capture the key points.`;
 
   const userMessage = [
     'Clip this content into an Obsidian note.',
@@ -60,7 +60,12 @@ Two fields:
   const prompt = `${formatSpec}\n\n${botInstruction}\n\n${userMessage}`;
 
   const result = await callClaude(prompt, SCHEMA, undefined, 5);
-  const note: ClipNote = result.data;
+  const raw = result.data;
+  const note: ClipNote = {
+    filename: raw.filename,
+    content: raw.content,
+    koreanSummary: raw.korean_summary,
+  };
 
   if (!note.filename || !note.content) {
     throw new Error(`Parsed note missing fields — filename: ${!!note.filename}, content: ${!!note.content}`);

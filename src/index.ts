@@ -143,16 +143,19 @@ async function runClip(ctx: any, text: string) {
     // Add to index incrementally (extracts tags from frontmatter)
     parseAndAddToIndex(gitConfig, filepath, note.content);
 
-    const safeName = filepath.split('/').pop()!;
-    await ctx.replyWithDocument({
-      source: Buffer.from(note.content, 'utf-8'),
-      filename: safeName,
-    });
-
     heartbeat.stop();
+
+    const ghUrl = `https://github.com/${gitConfig.repo}/blob/main/${encodeURI(filepath)}`;
+    const summary = note.koreanSummary || '';
+    const replyText = [
+      summary,
+      '',
+      `[[${note.filename}]]`,
+      ghUrl,
+    ].filter(Boolean).join('\n');
+
     await ctx.telegram.editMessageText(
-      ctx.chat.id, statusMsg.message_id, undefined,
-      `Clipped!\n[[${note.filename}]]\n${filepath}`
+      ctx.chat.id, statusMsg.message_id, undefined, replyText,
     );
   } catch (err) {
     console.error('Clip failed:', err);
