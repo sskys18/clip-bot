@@ -26,18 +26,15 @@ const INTENT_SCHEMA = JSON.stringify({
 const lastIntents = new Map<number, { intent: Intent; timestamp: number }>();
 const FOLLOW_UP_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 
-const JOB_KEYWORDS = /채용|이력서|경력직|지원|자소서|접수|포트폴리오|공채|인턴|신입사원|resume|hiring|apply|job posting|경력기술서/i;
-
 export async function classifyIntent(text: string, userId: number): Promise<Intent> {
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
   if (urlMatch) {
     const textWithoutUrl = text.replace(/https?:\/\/[^\s]+/g, '').trim();
-    // If there's substantial text with job-related keywords, let Claude classify
-    if (textWithoutUrl.length > 5 && JOB_KEYWORDS.test(textWithoutUrl)) {
-      // Fall through to Claude classification, but preserve the URL
-    } else {
+    // Bare URL with no meaningful text → clip directly
+    if (textWithoutUrl.length <= 5) {
       return { type: 'clip', url: urlMatch[0], confidence: 'high' };
     }
+    // URL + text → let Claude classify
   }
 
   const prompt = `Classify this Telegram message into one of these categories:
