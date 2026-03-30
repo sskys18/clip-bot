@@ -348,13 +348,7 @@ bot.on('text', async (ctx) => {
 
   const userId = ctx.from.id;
 
-  // URL shortcut — skip intent classification
-  if (/https?:\/\/[^\s]+/.test(text)) {
-    await runClip(ctx, text);
-    return;
-  }
-
-  // Classify intent via Claude
+  // Classify intent (handles URL vs research detection)
   const intent = await classifyIntent(text, userId);
   console.log(`[intent] ${intent.type} (${intent.confidence}):`, JSON.stringify(intent));
 
