@@ -266,16 +266,25 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
       usage.costUsd += genUsage.cost_usd;
     }
 
+    // Append references section to each file
+    const refsSection = portfolioFiles.length > 0
+      ? '\n\n## 참고 자료\n' + portfolioFiles.map(f => {
+          const wikilink = f.path.replace(/\.md$/, '').split('/').pop()!;
+          return `- [[${wikilink}]]`;
+        }).join('\n') + '\n'
+      : '';
+
     // Commit and send each file
     const committed: string[] = [];
     for (const file of output.files) {
       try {
+        const content = file.content + refsSection;
         const filename = file.filename.replace(/[?/\\:*"<>|]/g, '').replace(/\s+/g, '_');
-        const filepath = await commitToGitHub(filename, file.content, gitConfig, 'Area/Transition/applications');
+        const filepath = await commitToGitHub(filename, content, gitConfig, 'Area/Transition/applications');
         committed.push(filepath);
         const safeName = filepath.split('/').pop()!;
         await ctx.replyWithDocument({
-          source: Buffer.from(file.content, 'utf-8'),
+          source: Buffer.from(content, 'utf-8'),
           filename: safeName,
         });
       } catch (err) {
