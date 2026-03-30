@@ -14,7 +14,7 @@ const PYTHON = existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python3';
 const LIGHTPANDA = resolve(PROJECT_ROOT, 'bin/lightpanda');
 
 /** Domains that require JS rendering (skip Tier 1+2, go straight to Lightpanda) */
-const JS_REQUIRED_HOSTS = ['linkedin.com', 'www.linkedin.com', 'kr.linkedin.com'];
+const JS_REQUIRED_HOSTS = ['linkedin.com', 'www.linkedin.com', 'kr.linkedin.com', 'toss.im'];
 
 interface PyResult {
   title?: string;

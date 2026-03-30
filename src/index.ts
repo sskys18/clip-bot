@@ -396,8 +396,14 @@ bot.on('text', async (ctx) => {
             intent.job = intent.job || parsed.job;
             intent.requirements = intent.requirements || parsed.requirements;
           }
+          if (!intent.job) {
+            await ctx.reply('채용 공고를 자동으로 읽을 수 없습니다. 포지션명과 지원 요건을 직접 보내주세요.');
+            return;
+          }
         } catch (err) {
           console.error('[research] failed to extract job URL:', err);
+          await ctx.reply('채용 공고를 자동으로 읽을 수 없습니다. 포지션명과 지원 요건을 직접 보내주세요.');
+          return;
         }
       }
       if (!intent.company) {
