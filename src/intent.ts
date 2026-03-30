@@ -13,7 +13,7 @@ export interface Intent {
 const INTENT_SCHEMA = JSON.stringify({
   type: 'object',
   properties: {
-    type: { type: 'string', enum: ['clip', 'question', 'research'] },
+    type: { type: 'string', enum: ['research', 'clip', 'question'] },
     company: { type: 'string' },
     job: { type: 'string' },
     requirements: { type: 'string' },
@@ -24,35 +24,26 @@ const INTENT_SCHEMA = JSON.stringify({
 });
 
 const lastIntents = new Map<number, { intent: Intent; timestamp: number }>();
-const FOLLOW_UP_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const FOLLOW_UP_WINDOW_MS = 5 * 60 * 1000;
 
 export async function classifyIntent(text: string, userId: number): Promise<Intent> {
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
 
-  const prompt = `Classify this Telegram message into one of these categories:
+  const prompt = `Classify this Telegram message. Check in this order:
 
-1. "research" — The user wants to prepare a job application. The message mentions a company name AND/OR a job position AND/OR application requirements (이력서, 자기소개서, 포트폴리오, 채용, 지원, etc). Extract company, job, and requirements. The message may include a URL to a job posting — this is still "research", not "clip".
-2. "question" — The user is asking a question about their personal notes/knowledge vault.
-3. "clip" — The user wants to save/clip a URL as a reference note (no job application intent).
+1. "research" — Is this a job posting or job application request? Look for: job board URLs (linkedin.com/jobs, toss.im/career, wanted.co.kr, saramin, etc.), company names with positions, 채용/이력서/지원/접수 keywords. Extract company, job, requirements if found.
+2. "clip" — Is this a URL or content to save as a reference note?
+3. "question" — Is this a question about the user's notes/vault?
 
-Examples of "research":
-- "토스 Server Developer (블록체인)\n이력서 및 경력기술서\n포트폴리오" → company="토스", job="Server Developer (블록체인)", requirements="이력서 및 경력기술서, 포트폴리오"
-- "삼성전자 반도체 공정 엔지니어" → company="삼성전자", job="반도체 공정 엔지니어"
-- "한화시스템 ICT 부문 신입사원 채용" → company="한화시스템", job="ICT 부문 신입사원"
-- "https://toss.im/career/apply/..." → company="토스" (job board URL = research)
-- "https://linkedin.com/jobs/view/미래에셋증권-블록체인-..." → company="미래에셋증권"
-- "카카오" → company="카카오" (confidence: low)
-
-Examples of "clip":
-- "https://blog.example.com/interesting-article" → just a URL to save
-- "https://github.com/some/repo" → just a URL to save
-
-Examples of "question":
-- "내 크립토 전략 요약해줘"
-- "프로젝트 목록 보여줘"
-- "TypeScript 관련 노트 있어?"
-
-Set confidence to "high" if clear, "low" if ambiguous.
+Examples:
+- "https://toss.im/career/apply/..." → research, company="토스"
+- "https://linkedin.com/jobs/view/미래에셋증권-블록체인-..." → research, company="미래에셋증권"
+- "[미래에셋증권] 블록체인 개발자 경력직 채용\nhttps://linkedin.com/jobs/...\n접수방법: 이력서" → research, company="미래에셋증권", job="블록체인 개발자", requirements="이력서(자유양식)"
+- "삼성전자 반도체 공정 엔지니어" → research, company="삼성전자", job="반도체 공정 엔지니어"
+- "https://blog.example.com/article" → clip
+- "https://github.com/some/repo" → clip
+- "내 크립토 전략 요약해줘" → question
+- "프로젝트 목록 보여줘" → question
 
 Message:
 ${text}`;
@@ -61,12 +52,11 @@ ${text}`;
     const result = await callClaude(prompt, INTENT_SCHEMA, undefined, 5);
     let intent: Intent = result.data;
 
-    // Preserve URL for clip fallback
     if (urlMatch && intent.type === 'clip') {
       intent.url = urlMatch[0];
     }
 
-    // Follow-up detection: if confidence is low and we have a recent intent, merge
+    // Follow-up: merge with recent research intent if ambiguous
     if (intent.confidence === 'low') {
       const last = lastIntents.get(userId);
       if (last && Date.now() - last.timestamp < FOLLOW_UP_WINDOW_MS) {
@@ -86,7 +76,7 @@ ${text}`;
     return intent;
   } catch (err) {
     console.error('Intent classification failed:', err);
-    return { type: 'question', query: text, confidence: 'low' };
+    return { type: 'clip', url: urlMatch?.[0], confidence: 'low' };
   }
 }
 
