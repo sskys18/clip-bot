@@ -8,6 +8,10 @@ const PROJECT_ROOT = resolve(import.meta.dirname, '../..');
 const EXTRACT_SCRIPT = resolve(PROJECT_ROOT, 'scripts/extract.py');
 const VENV_PYTHON = resolve(PROJECT_ROOT, '.venv/bin/python3');
 const PYTHON = existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python3';
+const LIGHTPANDA = resolve(PROJECT_ROOT, 'bin/lightpanda');
+
+/** Domains that require JS rendering (skip Tier 1+2, go straight to Lightpanda) */
+const JS_REQUIRED_HOSTS = ['linkedin.com', 'www.linkedin.com', 'kr.linkedin.com'];
 
 interface PyResult {
   title?: string;
@@ -95,7 +99,44 @@ function formatPyResult(result: PyResult): string {
   return content;
 }
 
+/** Tier 3: Lightpanda headless browser (for JS-rendered pages) */
+function extractWithLightpanda(url: string): string | null {
+  if (!existsSync(LIGHTPANDA)) return null;
+  try {
+    const raw = execFileSync(LIGHTPANDA, [
+      'fetch', '--dump', 'markdown',
+      '--http-timeout', '30000',
+      '--wait-until', 'networkidle',
+      url,
+    ], {
+      encoding: 'utf-8',
+      timeout: 45_000,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    const text = raw.trim();
+    if (text.length >= 200) return text;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function needsJsRendering(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace('www.', '');
+    return JS_REQUIRED_HOSTS.some(h => h.replace('www.', '') === host || host.endsWith('.' + h.replace('www.', '')));
+  } catch {
+    return false;
+  }
+}
+
 export async function extractWeb(url: string): Promise<string> {
+  // JS-heavy domains: skip straight to Lightpanda
+  if (needsJsRendering(url)) {
+    const lpResult = extractWithLightpanda(url);
+    if (lpResult) return lpResult;
+  }
+
   // Tier 1: Python sidecar
   const pyResult = extractWithPython(url);
   if (pyResult) {
@@ -103,5 +144,14 @@ export async function extractWeb(url: string): Promise<string> {
   }
 
   // Tier 2: JS fallback
-  return extractWithJS(url);
+  const jsResult = await extractWithJS(url);
+  if (jsResult.trim().length >= 200) {
+    return jsResult;
+  }
+
+  // Tier 3: Lightpanda fallback for JS-rendered pages
+  const lpResult = extractWithLightpanda(url);
+  if (lpResult) return lpResult;
+
+  return jsResult;
 }
