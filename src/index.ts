@@ -237,44 +237,45 @@ async function runResearchFlow(ctx: any, company: string, job: string, requireme
   const heartbeat = startHeartbeat(ctx, ctx.chat.id, statusMsg.message_id, `"${company}" — Researching...`);
 
   try {
-    // Phase 1: Check cache or research
+    // Phase 1 + 2 in parallel: research company AND search vault
     const sanitized = sanitizeFilename(company);
     const researchPath = `Area/Transition/research/${sanitized}_기업분석.md`;
-    let researchContent: string;
 
-    const existing = await fetchFile(researchPath, gitConfig).catch(() => null);
-    if (existing) {
-      const dateStr = parseFrontmatterDate(existing);
-      if (dateStr && !isStale(dateStr)) {
-        console.log(`[research] using cached research for ${company} (${dateStr})`);
-        researchContent = existing;
-      } else {
-        researchContent = await doResearch(ctx, company, job, heartbeat, usage, gitConfig);
+    const researchPromise = (async () => {
+      const existing = await fetchFile(researchPath, gitConfig).catch(() => null);
+      if (existing) {
+        const dateStr = parseFrontmatterDate(existing);
+        if (dateStr && !isStale(dateStr)) {
+          console.log(`[research] using cached research for ${company} (${dateStr})`);
+          return existing;
+        }
       }
-    } else {
-      researchContent = await doResearch(ctx, company, job, heartbeat, usage, gitConfig);
-    }
+      return doResearch(ctx, company, job, heartbeat, usage, gitConfig);
+    })();
 
-    // Phase 2: Select relevant vault files (replaces fetchPortfolio)
-    heartbeat.updateLabel(`"${company}" — Searching vault for relevant experience...`);
-    const entries = await getIndex(gitConfig);
-    const relevantQuery = `Find notes about the user's real projects, skills, experiences, and achievements that are relevant to applying for "${job}" at "${company}". Prioritize: project documentation, technical notes, personal experiences, MOCs, and portfolio content. Past company research (Area/Transition/research/) and clipped references (Resource/inbox/) may also be useful as context.`;
-    const relevantPaths = await selectFiles(relevantQuery, entries, 8);
+    const vaultPromise = (async () => {
+      heartbeat.updateLabel(`"${company}" — Searching vault for relevant experience...`);
+      const entries = await getIndex(gitConfig);
+      const relevantQuery = `Find notes about the user's real projects, skills, experiences, and achievements that are relevant to applying for "${job}" at "${company}". Prioritize: project documentation, technical notes, personal experiences, MOCs, and portfolio content. Past company research (Area/Transition/research/) and clipped references (Resource/inbox/) may also be useful as context.`;
+      const relevantPaths = await selectFiles(relevantQuery, entries, 8);
 
-    const portfolioFiles: Array<{ path: string; content: string }> = [];
-    let totalBytes = 0;
-    for (const path of relevantPaths) {
-      try {
-        const content = await fetchFile(path, gitConfig);
-        if (!content) continue;
-        const bytes = new TextEncoder().encode(content).length;
-        if (bytes > 50 * 1024) continue;       // skip files > 50KB
-        if (totalBytes + bytes > 200 * 1024) break;  // stop at 200KB total
-        totalBytes += bytes;
-        portfolioFiles.push({ path, content });
-      } catch { /* skip */ }
-    }
+      const portfolioFiles: Array<{ path: string; content: string }> = [];
+      let totalBytes = 0;
+      for (const path of relevantPaths) {
+        try {
+          const content = await fetchFile(path, gitConfig);
+          if (!content) continue;
+          const bytes = new TextEncoder().encode(content).length;
+          if (bytes > 50 * 1024) continue;
+          if (totalBytes + bytes > 200 * 1024) break;
+          totalBytes += bytes;
+          portfolioFiles.push({ path, content });
+        } catch { /* skip */ }
+      }
+      return portfolioFiles;
+    })();
 
+    const [researchContent, portfolioFiles] = await Promise.all([researchPromise, vaultPromise]);
     console.log(`[research] found ${portfolioFiles.length} relevant vault files`);
 
     // Phase 3: Generate application materials
