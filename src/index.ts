@@ -9,10 +9,33 @@ import { extractPdf, extractPdfBuffer } from './sources/pdf.ts';
 import { clip, appendRelatedNotes } from './clipper.ts';
 import { commitToGitHub, fetchFile, getGitConfig } from './git.ts';
 import { research, generateApplication } from './researcher.ts';
-import { classifyIntent, clearLastIntent } from './intent.ts';
+import { classifyIntent, clearLastIntent, type Intent } from './intent.ts';
+import { callClaude } from './claude.ts';
 import { answerQuestion } from './answerer.ts';
 import { buildIndex, getIndex, selectFiles, parseAndAddToIndex } from './vault-index.ts';
 import type { GitConfig } from './git.ts';
+
+// --- Parse job posting from extracted page content ---
+const JOB_PARSE_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    company: { type: 'string' },
+    job: { type: 'string' },
+    requirements: { type: 'string' },
+  },
+  required: ['company', 'job', 'requirements'],
+});
+
+async function parseJobPosting(content: string): Promise<{ company: string; job: string; requirements: string }> {
+  const truncated = content.substring(0, 8000);
+  const result = await callClaude(
+    `Extract from this job posting:\n- company: company name\n- job: position/role title\n- requirements: what the applicant needs to submit (이력서, 자소서, 포트폴리오, etc.). If not specified, write "이력서"\n\n${truncated}`,
+    JOB_PARSE_SCHEMA,
+    undefined,
+    5,
+  );
+  return result.data;
+}
 
 // --- Startup validation ---
 function validateStartup() {
@@ -359,7 +382,23 @@ bot.on('text', async (ctx) => {
     case 'question':
       await runQuestion(ctx, intent.query || text);
       break;
-    case 'research':
+    case 'research': {
+      // If message has a URL, extract the page to fill in missing fields
+      const jobUrl = text.match(/https?:\/\/[^\s]+/)?.[0];
+      if (jobUrl && (!intent.company || !intent.job || !intent.requirements)) {
+        await ctx.reply('채용 공고 분석 중...');
+        try {
+          const extracted = await extractWeb(jobUrl);
+          if (extracted.length > 100) {
+            const parsed = await parseJobPosting(extracted);
+            intent.company = intent.company || parsed.company;
+            intent.job = intent.job || parsed.job;
+            intent.requirements = intent.requirements || parsed.requirements;
+          }
+        } catch (err) {
+          console.error('[research] failed to extract job URL:', err);
+        }
+      }
       if (!intent.company) {
         await ctx.reply('어떤 회사인지 알려주세요.');
         return;
@@ -372,8 +411,10 @@ bot.on('text', async (ctx) => {
         await ctx.reply(`"${intent.company}" × "${intent.job}" — 지원 요건을 알려주세요.\n(예: 자기소개서 3문항, 포트폴리오, 이력서 등)`);
         return;
       }
+      console.log(`[research] ${intent.company} / ${intent.job} / ${intent.requirements}`);
       await runResearchFlow(ctx, intent.company, intent.job, intent.requirements);
       break;
+    }
   }
 });
 
