@@ -12,10 +12,9 @@ for (let i = 0; i < lines.length; i++) {
       i + 1 < lines.length &&
       lines[i + 1].includes('error.message = error.message.replace') &&
       !lines[i + 1].includes('try {')) {
-    // Wrap the assignment in try/catch, preserving the original line otherwise
-    lines[i + 1] = lines[i + 1]
-      .replace('    error.message', '    try { error.message')
-      .replace(/;\s*$/, '; } catch {}');
+    // Replace the entire line with the patched version
+    const dollar = '$';
+    lines[i + 1] = `    try { error.message = error.message.replace(/\\/(bot|user)(\\d+):[^/]+\\//, '/${dollar}1${dollar}2:[REDACTED]/'); } catch {}`;
     patched = true;
     break;
   }
