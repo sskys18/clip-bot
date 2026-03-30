@@ -5,6 +5,7 @@ import { detect } from './sources/detector.ts';
 import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
+import { extractPdf } from './sources/pdf.ts';
 import { clip, appendRelatedNotes } from './clipper.ts';
 import { commitToGitHub, fetchFile, getGitConfig } from './git.ts';
 import { research, generateApplication } from './researcher.ts';
@@ -119,7 +120,8 @@ async function runClip(ctx: any, text: string) {
     switch (sourceType) {
       case 'twitter': extracted = await extractTwitter(url!); break;
       case 'youtube': extracted = await extractYouTube(url!); break;
-      case 'substack': case 'blog': case 'article': case 'pdf':
+      case 'pdf': extracted = await extractPdf(url!); break;
+      case 'substack': case 'blog': case 'article':
         extracted = await extractWeb(url!); break;
       case 'note': default: extracted = text; break;
     }
