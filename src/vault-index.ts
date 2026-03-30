@@ -52,10 +52,13 @@ function getFirstLines(body: string, n: number = 3): string {
     .join('\n');
 }
 
+const EXCLUDED_PREFIXES = ['Daily/', '.claude/', 'docs/', 'Area/Transition/'];
+
 export async function buildIndex(config: GitConfig, onProgress?: (msg: string) => void): Promise<VaultEntry[]> {
   onProgress?.('Fetching file tree...');
-  const paths = await getRepoTree(config);
-  onProgress?.(`Found ${paths.length} markdown files`);
+  const allPaths = await getRepoTree(config);
+  const paths = allPaths.filter(p => !EXCLUDED_PREFIXES.some(prefix => p.startsWith(prefix)));
+  onProgress?.(`Found ${paths.length} markdown files (${allPaths.length - paths.length} excluded)`);
 
   const entries: VaultEntry[] = [];
   const BATCH_SIZE = 20;
