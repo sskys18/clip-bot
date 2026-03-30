@@ -1,8 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '../..');
 const EXTRACT_SCRIPT = resolve(PROJECT_ROOT, 'scripts/extract.py');
@@ -20,14 +23,14 @@ interface PyResult {
 }
 
 /** Tier 1: Python sidecar (Scrapling + Trafilatura) */
-function extractWithPython(url: string): PyResult | null {
+async function extractWithPython(url: string): Promise<PyResult | null> {
   try {
-    const raw = execFileSync(PYTHON, [EXTRACT_SCRIPT, url], {
+    const { stdout } = await execFileAsync(PYTHON, [EXTRACT_SCRIPT, url], {
       encoding: 'utf-8',
       timeout: 60_000,
       maxBuffer: 10 * 1024 * 1024,
     });
-    const result: PyResult = JSON.parse(raw);
+    const result: PyResult = JSON.parse(stdout);
     if (result.text && result.text.trim().length >= 200) {
       return result;
     }
@@ -100,10 +103,10 @@ function formatPyResult(result: PyResult): string {
 }
 
 /** Tier 3: Lightpanda headless browser (for JS-rendered pages) */
-function extractWithLightpanda(url: string): string | null {
+async function extractWithLightpanda(url: string): Promise<string | null> {
   if (!existsSync(LIGHTPANDA)) return null;
   try {
-    const raw = execFileSync(LIGHTPANDA, [
+    const { stdout } = await execFileAsync(LIGHTPANDA, [
       'fetch', '--dump', 'markdown',
       '--http-timeout', '30000',
       '--wait-until', 'networkidle',
@@ -113,7 +116,7 @@ function extractWithLightpanda(url: string): string | null {
       timeout: 45_000,
       maxBuffer: 10 * 1024 * 1024,
     });
-    const text = raw.trim();
+    const text = stdout.trim();
     if (text.length >= 200) return text;
     return null;
   } catch {
@@ -133,12 +136,12 @@ function needsJsRendering(url: string): boolean {
 export async function extractWeb(url: string): Promise<string> {
   // JS-heavy domains: skip straight to Lightpanda
   if (needsJsRendering(url)) {
-    const lpResult = extractWithLightpanda(url);
+    const lpResult = await extractWithLightpanda(url);
     if (lpResult) return lpResult;
   }
 
   // Tier 1: Python sidecar
-  const pyResult = extractWithPython(url);
+  const pyResult = await extractWithPython(url);
   if (pyResult) {
     return formatPyResult(pyResult);
   }
@@ -150,7 +153,7 @@ export async function extractWeb(url: string): Promise<string> {
   }
 
   // Tier 3: Lightpanda fallback for JS-rendered pages
-  const lpResult = extractWithLightpanda(url);
+  const lpResult = await extractWithLightpanda(url);
   if (lpResult) return lpResult;
 
   return jsResult;
