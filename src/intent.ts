@@ -26,12 +26,34 @@ const INTENT_SCHEMA = JSON.stringify({
 const lastIntents = new Map<number, { intent: Intent; timestamp: number }>();
 const FOLLOW_UP_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 
+/** Job board URL patterns — bare URLs from these should trigger research, not clip */
+const JOB_BOARD_PATTERNS = [
+  /linkedin\.com\/jobs\//,
+  /toss\.im\/career/,
+  /wanted\.co\.kr/,
+  /saramin\.co\.kr/,
+  /jobkorea\.co\.kr/,
+  /programmers\.co\.kr\/job_positions/,
+  /jumpit\.co\.kr/,
+  /rallit\.com/,
+  /careers\./,
+  /\/careers?\//,
+  /\/jobs?\//,
+];
+
+function isJobBoardUrl(url: string): boolean {
+  return JOB_BOARD_PATTERNS.some(p => p.test(url));
+}
+
 export async function classifyIntent(text: string, userId: number): Promise<Intent> {
   const urlMatch = text.match(/https?:\/\/[^\s]+/);
   if (urlMatch) {
     const textWithoutUrl = text.replace(/https?:\/\/[^\s]+/g, '').trim();
-    // Bare URL with no meaningful text → clip directly
-    if (textWithoutUrl.length <= 5) {
+    // Job board URL → let Claude classify (even if bare URL)
+    if (isJobBoardUrl(urlMatch[0])) {
+      // Fall through to Claude classification
+    } else if (textWithoutUrl.length <= 5) {
+      // Bare non-job URL → clip directly
       return { type: 'clip', url: urlMatch[0], confidence: 'high' };
     }
     // URL + text → let Claude classify
@@ -47,6 +69,8 @@ Examples of "research":
 - "토스 Server Developer (블록체인)\n이력서 및 경력기술서\n포트폴리오" → company="토스", job="Server Developer (블록체인)", requirements="이력서 및 경력기술서, 포트폴리오"
 - "삼성전자 반도체 공정 엔지니어" → company="삼성전자", job="반도체 공정 엔지니어"
 - "한화시스템 ICT 부문 신입사원 채용" → company="한화시스템", job="ICT 부문 신입사원"
+- "https://toss.im/career/apply/..." → company="토스" (extract company from job board URL)
+- "https://linkedin.com/jobs/view/미래에셋증권-블록체인-..." → company="미래에셋증권" (extract from URL)
 - "카카오" → company="카카오" (confidence: low)
 
 Examples of "question":
