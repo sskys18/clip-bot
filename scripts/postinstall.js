@@ -1,26 +1,30 @@
 // Patch Telegraf's redactToken to handle Bun's readonly Error.message
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+// Uses Python to avoid Bun template literal issues with $1/$2
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const file = 'node_modules/telegraf/lib/core/network/client.js';
 if (!existsSync(file)) process.exit(0);
 
-const lines = readFileSync(file, 'utf-8').split('\n');
-let patched = false;
+const script = `
+import sys
+with open("${file}") as f:
+    lines = f.readlines()
+for i, line in enumerate(lines):
+    if "function redactToken(error)" in line:
+        next_line = lines[i + 1]
+        if "try {" not in next_line:
+            d = chr(36)
+            lines[i + 1] = f"    try {{ error.message = error.message.replace(/\\\\/(bot|user)(\\\\d+):[^/]+\\\\//, \\"/{d}1{d}2:[REDACTED]/\\"); }} catch {{}}" + chr(10)
+            with open("${file}", "w") as f:
+                f.writelines(lines)
+            print("Patched telegraf redactToken for Bun compatibility")
+        break
+`;
 
-for (let i = 0; i < lines.length; i++) {
-  if (lines[i].includes('function redactToken(error)') &&
-      i + 1 < lines.length &&
-      lines[i + 1].includes('error.message = error.message.replace') &&
-      !lines[i + 1].includes('try {')) {
-    // Replace the entire line with the patched version
-    const dollar = '$';
-    lines[i + 1] = `    try { error.message = error.message.replace(/\\/(bot|user)(\\d+):[^/]+\\//, '/${dollar}1${dollar}2:[REDACTED]/'); } catch {}`;
-    patched = true;
-    break;
-  }
-}
-
-if (patched) {
-  writeFileSync(file, lines.join('\n'));
-  console.log('Patched telegraf redactToken for Bun compatibility');
+try {
+  const result = execFileSync('python3', ['-c', script], { encoding: 'utf-8' });
+  if (result.trim()) console.log(result.trim());
+} catch {
+  // Python not available, skip patch
 }
