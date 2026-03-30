@@ -5,7 +5,7 @@ import { detect } from './sources/detector.ts';
 import { extractTwitter } from './sources/twitter.ts';
 import { extractYouTube } from './sources/youtube.ts';
 import { extractWeb } from './sources/web.ts';
-import { extractPdf } from './sources/pdf.ts';
+import { extractPdf, extractPdfBuffer } from './sources/pdf.ts';
 import { clip, appendRelatedNotes } from './clipper.ts';
 import { commitToGitHub, fetchFile, getGitConfig } from './git.ts';
 import { research, generateApplication } from './researcher.ts';
@@ -371,6 +371,60 @@ bot.on('text', async (ctx) => {
       }
       await runResearchFlow(ctx, intent.company, intent.job, intent.requirements);
       break;
+  }
+});
+
+// PDF file uploads
+bot.on('document', async (ctx) => {
+  const doc = ctx.message.document;
+  if (!doc.file_name?.toLowerCase().endsWith('.pdf')) return;
+
+  const gitConfig = getGitConfig(ctx.from.id);
+  const taskKey = `pdf-${doc.file_id}`;
+  if (activeTasks.has(taskKey)) {
+    await ctx.reply('Already processing this PDF, please wait.');
+    return;
+  }
+  activeTasks.add(taskKey);
+
+  let heartbeat: ReturnType<typeof startHeartbeat> | undefined;
+  try {
+    console.log(`[clip] received PDF file: ${doc.file_name}`);
+    const statusMsg = await ctx.reply('Clipping PDF...');
+    heartbeat = startHeartbeat(ctx, ctx.chat.id, statusMsg.message_id, 'Clipping PDF...');
+
+    const fileLink = await ctx.telegram.getFileLink(doc.file_id);
+    const res = await fetch(fileLink.href);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const extracted = await extractPdfBuffer(buffer, doc.file_name);
+
+    console.log(`[clip] extracted ${extracted.length} chars from PDF`);
+    const note = await clip(doc.file_name || 'uploaded PDF', extracted, 'pdf', gitConfig);
+    console.log(`[clip] got note: ${note.filename}`);
+
+    heartbeat.updateLabel('Finding related notes...');
+    try {
+      const entries = await getIndex(gitConfig);
+      const related = await selectFiles(note.content.substring(0, 2000), entries, 5);
+      note.content = appendRelatedNotes(note.content, related);
+    } catch (err) {
+      console.error('Related notes search failed (non-fatal):', err);
+    }
+
+    const filepath = await commitToGitHub(note.filename, note.content, gitConfig);
+    parseAndAddToIndex(gitConfig, filepath, note.content);
+    heartbeat.stop();
+
+    const ghUrl = `https://github.com/${gitConfig.repo}/blob/main/${encodeURI(filepath)}`;
+    const summary = note.koreanSummary || '';
+    const replyText = [summary, '', `[[${note.filename}]]`, ghUrl].filter(Boolean).join('\n');
+    await ctx.telegram.editMessageText(ctx.chat.id, statusMsg.message_id, undefined, replyText);
+  } catch (err) {
+    console.error('PDF clip failed:', err);
+    await ctx.reply(`Failed: ${(err as Error).message}`);
+  } finally {
+    heartbeat?.stop();
+    activeTasks.delete(taskKey);
   }
 });
 
