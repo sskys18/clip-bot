@@ -98,3 +98,7 @@ pm2 start "bun run start" --name clip-bot
 | Yearly | Renew OAuth token: `claude setup-token` |
 | Occasionally | Update yt-dlp: `yt-dlp -U` |
 | Occasionally | Update deps: `bun update` |
+
+## License
+
+[MIT](./LICENSE)
