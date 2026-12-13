@@ -1,104 +1,85 @@
 # Obsidian Clip Bot
 
-Telegram bot that clips URLs and text into Obsidian markdown notes, powered by Claude Code CLI.
+Obsidian Clip Bot is a Telegram bot for saving web pages, videos, PDFs, and text as Markdown in a GitHub-backed Obsidian vault. It can also answer questions using indexed vault notes and prepare job research and application-document drafts.
 
-## Architecture
+The bot requires a trusted, owner-operated Telegram setup. It commits generated files directly to the configured repository's `main` branch, so use a private vault and review the output in Git before relying on it.
 
-```
-iPhone / Mac / Anywhere
-  → Share URL to Telegram Bot
-    → Node.js bot on server
-      → Detect source (X/YouTube/Web/...)
-      → Pre-extract content
-      → Claude CLI generates structured note
-      → GitHub API commits to repo
-      → Bot replies with .md file
-        → Obsidian syncs from GitHub
-```
+## What it does
 
-## Prerequisites
+- Clips URLs and text into notes under `Resource/inbox/`.
+- Extracts content from Twitter/X, YouTube, Substack, general web pages, and PDF sources when those sources are reachable.
+- Accepts Telegram PDF documents and can answer questions using Markdown files indexed from the configured vault.
+- Produces job research reports under `Area/Transition/research/` and application-document drafts under `Area/Transition/applications/`.
+- Returns generated Markdown files to Telegram after writing them to GitHub.
 
-- Node.js >= 18 (or Bun)
-- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) with OAuth token
-- Telegram bot token (from [@BotFather](https://t.me/BotFather))
-- GitHub repo for Obsidian vault with fine-grained PAT (Contents: read/write)
-- `yt-dlp` (optional, for YouTube transcript extraction)
+Source extraction depends on the source website and available tools. A page may be blocked, incomplete, or changed, and an AI-generated note or report can omit or misread details. Check source links and verify important claims.
 
-## Quick Start
+## Requirements
 
-```bash
-git clone <this-repo>
-cd obsidian-clip-bot
+- Bun, which is required by the runtime used in this project.
+- Claude Code CLI installed and available as `claude` on `PATH`.
+- A Claude Code OAuth token for the CLI.
+- A Telegram bot token and your Telegram numeric user ID.
+- A fine-grained GitHub token with Contents read and write access to the target vault repository.
+
+## Setup
+
+```sh
 bun install
-
-# Configure environment
 cp .env.example .env
-# Edit .env with your values
-
-bun start
 ```
 
-## Environment Variables
+Add the required settings to `.env`:
 
-| Variable | Description |
-|----------|-------------|
-| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
-| `ALLOWED_USER_ID` | Your Telegram user ID (from @userinfobot) |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code OAuth token (from `claude setup-token`) |
-| `GITHUB_TOKEN` | Fine-grained PAT with Contents read/write on your Obsidian repo |
-| `GITHUB_REPO` | GitHub repo in `owner/name` format (e.g. `sskys18/Obsidian`) |
-
-## Supported Sources
-
-| Source | Detection | Extraction |
-|--------|-----------|------------|
-| Twitter/X | `x.com`, `twitter.com` | fxtwitter API + linked articles |
-| YouTube | `youtube.com`, `youtu.be` | yt-dlp metadata + subtitles |
-| Substack | `*.substack.com` | Readability |
-| Web/Blog | Any URL | Readability + JSDOM |
-| Plain text | No URL detected | Passed directly to Claude |
-
-## Portfolio Setup
-
-To use the `/company` application generation feature, create a `Project/Resume/` folder in your Obsidian vault with your portfolio materials:
-
+```dotenv
+TELEGRAM_BOT_TOKEN=replace-with-your-bot-token
+ALLOWED_USER_ID=123456789
+CLAUDE_CODE_OAUTH_TOKEN=replace-with-your-claude-code-oauth-token
+USER_CONFIG='{"123456789":{"token":"github_pat_...","repo":"owner/Obsidian"}}'
 ```
+
+`USER_CONFIG` is a JSON object keyed by Telegram user ID. Each value contains the GitHub `token` and `repo` (`owner/name`) for that user's vault. Keep the token scoped to the intended private repository and keep `.env` out of version control. The current `.env.example` does not include `CLAUDE_CODE_OAUTH_TOKEN` or `USER_CONFIG`, both of which startup requires; the code reads GitHub access from `USER_CONFIG` rather than the separate `GITHUB_TOKEN` and `GITHUB_REPO` variables shown there.
+
+The Claude Code CLI must also be installed and usable by the service account. The project checks `claude --version` at startup and invokes `claude -p` for structured responses. Generate a token with `claude setup-token` and set it as `CLAUDE_CODE_OAUTH_TOKEN`, then start the bot:
+
+```sh
+bun run start
+```
+
+## Using the bot
+
+Send a supported URL or a piece of text to save a reference note. Ask a question about material in the configured vault to search the indexed Markdown files. Send a job posting or describe a role to request research or draft application documents.
+
+For better application drafts, keep relevant Markdown career materials in the vault, for example:
+
+```text
 Project/Resume/
-  projects.md        — project descriptions, tech stack, outcomes
-  experience.md      — work history, roles, achievements
-  skills.md          — technical + soft skills inventory
-  stories.md         — reusable narratives (teamwork, challenges, motivation)
-  자기소개서/
-    삼성전자_2025.md  — previously submitted cover letters
+  projects.md
+  experience.md
+  skills.md
+  stories.md
 ```
 
-No strict format required — free-form markdown is fine.
+The bot selects relevant indexed vault files as context. Generated job documents are drafts saved to the configured GitHub repository. The bot does not submit applications to employer websites, fill out application forms, or verify that a submission succeeded. Review and edit each draft, then submit it yourself.
 
-## Deployment (pm2)
+## Data flow and boundaries
 
-```bash
-pm2 start "bun run start" --name clip-bot
-```
+1. A Telegram message or document reaches the bot. `ALLOWED_USER_ID` restricts which Telegram user IDs the bot processes.
+2. The bot classifies the message, extracts available source content, and sends prompts and relevant content to the Claude Code CLI.
+3. For vault questions and application drafting, relevant Markdown files are read from the configured GitHub repository.
+4. Generated notes and reports are committed directly to `main` using the GitHub Contents API. Clipped files are placed under `Resource/inbox/`; research and application drafts use the paths above.
+5. The bot sends the resulting Markdown file or link to Telegram.
 
-## How It Works
+Treat Telegram messages, web content, PDF content, and vault career materials as data leaving the machine: they may be processed by Telegram, the configured Claude account, and GitHub. Use a private GitHub repository for personal or career material. The Claude CLI subprocess inherits the bot process environment except for variables beginning with `CLAUDECODE`, so run the bot under an account and environment trusted with the configured credentials. Do not place unrelated secrets in that environment.
 
-1. You send a URL or text to the Telegram bot
-2. Bot detects source type (Twitter, YouTube, web, etc.)
-3. Content is pre-extracted using source-specific methods
-4. Extracted content is sent to Claude CLI with a structured prompt
-5. Claude returns `{filename, content}` JSON via `--json-schema`
-6. Note is committed to `Resource/inbox/` via GitHub Contents API
-7. Bot replies with the `.md` file as a document attachment
-8. Bot confirms with filename and path
+The GitHub token can write to the target repository, and this bot commits directly to its `main` branch rather than opening a review request. Keep the repository private, review new commits, and use a narrowly scoped token. The Telegram allowlist does not make generated content authoritative or protect against a compromised bot token or host.
 
 ## Maintenance
 
-| Frequency | Task |
-|-----------|------|
-| Yearly | Renew OAuth token: `claude setup-token` |
-| Occasionally | Update yt-dlp: `yt-dlp -U` |
-| Occasionally | Update deps: `bun update` |
+- Keep Bun, Claude Code CLI, and the system dependencies used for source extraction current.
+- Review generated commits and protect the GitHub token and Telegram bot token.
+- If a source extractor stops working, check the source site's access rules and the extractor implementation before relying on output.
 
 ## License
 
-[MIT](./LICENSE)
+MIT
